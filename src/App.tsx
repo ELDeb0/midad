@@ -1,5 +1,6 @@
 import {Suspense, lazy, useCallback, useEffect, useState} from 'react';
 import {MotionConfig} from 'framer-motion';
+import {Analytics} from '@vercel/analytics/react';
 import {ensureSeedDatabase} from './db/seed';
 import {audioEngine, audioRepository, quranRepository, reciterCatalog} from './services';
 import {useMidadStore} from './store/useMidadStore';
@@ -712,6 +713,7 @@ export default function App() {
           onClose={() => setDirectReciterPickerOpen(false)}
         />
       </div>
+      <Analytics />
     </MotionConfig>
   );
 }

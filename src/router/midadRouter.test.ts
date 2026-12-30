@@ -22,6 +22,15 @@ describe('midadRouter', () => {
     assert.deepEqual(parseRoute('/reciters'), {view: 'reciters'});
     assert.deepEqual(parseRoute('/notes'), {view: 'notes'});
     assert.deepEqual(parseRoute('/share'), {view: 'share'});
+    assert.deepEqual(parseRoute('/share', '?surah=2&ayah=255'), {view: 'share', surah: 2, ayah: 255});
+    assert.deepEqual(parseRoute('/adhkar'), {view: 'adhkar'});
+    assert.deepEqual(parseRoute('/adhkar/morning'), {view: 'adhkar', adhkarCategoryId: 'morning'});
+    assert.deepEqual(parseRoute('/adhkar/after-prayer'), {view: 'adhkar', adhkarCategoryId: 'post-prayer'});
+    assert.deepEqual(parseRoute('/prayer'), {view: 'prayer'});
+    assert.deepEqual(parseRoute('/downloads'), {view: 'downloads'});
+    assert.deepEqual(parseRoute('/account'), {view: 'account'});
+    assert.deepEqual(parseRoute('/account', '?tab=signup'), {view: 'account', authTab: 'signup'});
+    assert.deepEqual(parseRoute('/account', '?tab=login'), {view: 'account', authTab: 'signin'});
     assert.deepEqual(parseRoute('/settings', '?section=storage'), {
       view: 'settings',
       settingsSection: 'storage',
@@ -41,6 +50,11 @@ describe('midadRouter', () => {
     assert.equal(buildRoutePath({view: 'home'}), '/');
     assert.equal(buildRoutePath({view: 'reader', page: 42}), '/read/page/42');
     assert.equal(buildRoutePath({view: 'reader', surah: 18, ayah: 10}), '/read/18/10');
+    assert.equal(buildRoutePath({view: 'adhkar'}), '/adhkar');
+    assert.equal(buildRoutePath({view: 'adhkar', adhkarCategoryId: 'evening'}), '/adhkar/evening');
+    assert.equal(buildRoutePath({view: 'prayer'}), '/prayer');
+    assert.equal(buildRoutePath({view: 'downloads'}), '/downloads');
+    assert.equal(buildRoutePath({view: 'account'}), '/account');
     assert.equal(
       buildRoutePath({view: 'index', indexTab: 'bookmarks'}),
       '/index?tab=bookmarks'
@@ -51,21 +65,29 @@ describe('midadRouter', () => {
     );
   });
 
-  it('maps every sub-page cleanly into the 4 primary destinations', () => {
+  it('maps every sub-page cleanly into the 5 primary destinations', () => {
     assert.equal(getTopLevelNavDestination('home'), 'home');
     assert.equal(getTopLevelNavDestination('reader'), 'reader');
-    assert.equal(getTopLevelNavDestination('index'), 'index');
+    assert.equal(getTopLevelNavDestination('adhkar'), 'adhkar');
+    assert.equal(getTopLevelNavDestination('prayer'), 'prayer');
     assert.equal(getTopLevelNavDestination('more'), 'more');
+    assert.equal(getTopLevelNavDestination('index'), 'more');
+    assert.equal(getTopLevelNavDestination('downloads'), 'more');
     assert.equal(getTopLevelNavDestination('khatma'), 'more');
     assert.equal(getTopLevelNavDestination('hifz'), 'more');
     assert.equal(getTopLevelNavDestination('reciters'), 'more');
     assert.equal(getTopLevelNavDestination('notes'), 'more');
     assert.equal(getTopLevelNavDestination('share'), 'more');
     assert.equal(getTopLevelNavDestination('settings'), 'more');
+    assert.equal(getTopLevelNavDestination('account'), 'more');
   });
 
   it('returns clear Arabic titles for every route and settings section', () => {
+    assert.equal(getViewTitleAr('adhkar'), 'الأذكار والأدعية');
+    assert.equal(getViewTitleAr('prayer'), 'مواقيت الصلاة والمتابعة');
+    assert.equal(getViewTitleAr('downloads'), 'مركز التحميلات والأوفلاين');
     assert.equal(getViewTitleAr('khatma'), 'الختمة المرنة');
+    assert.equal(getViewTitleAr('account'), 'الحساب والمزامنة السحابية');
     assert.equal(getViewTitleAr('settings', 'guide'), 'كيف أستخدم مِداد؟');
     assert.equal(getViewTitleAr('settings', 'appearance'), 'الخطوط والمظهر');
     assert.equal(getViewTitleAr('notFound'), 'الصفحة غير موجودة');

@@ -1,0 +1,155 @@
+import {initializeApp, getApp, getApps, type FirebaseApp} from 'firebase/app';
+import {getAuth, type Auth} from 'firebase/auth';
+import {
+  initializeAppCheck,
+  ReCaptchaV3Provider,
+  type AppCheck,
+} from 'firebase/app-check';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  type Firestore,
+} from 'firebase/firestore';
+import firebaseAppletConfig from '../../firebase-applet-config.json';
+
+interface FirebaseEnvConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+  databaseId: string;
+  appCheckSiteKey: string;
+}
+
+function pickString(envVal: unknown, fallbackVal: unknown): string {
+  const fromEnv = String(envVal ?? '').trim();
+  if (fromEnv) return fromEnv;
+  return String(fallbackVal ?? '').trim();
+}
+
+function readFirebaseConfig(): FirebaseEnvConfig {
+  const env = import.meta.env ?? {};
+  const fallback = (firebaseAppletConfig ?? {}) as Partial<{
+    apiKey: string;
+    authDomain: string;
+    projectId: string;
+    storageBucket: string;
+    messagingSenderId: string;
+    appId: string;
+    firestoreDatabaseId: string;
+    recaptchaSiteKey: string;
+  }>;
+
+  return {
+    apiKey: pickString(env.VITE_FIREBASE_API_KEY, fallback.apiKey),
+    authDomain: pickString(env.VITE_FIREBASE_AUTH_DOMAIN, fallback.authDomain),
+    projectId: pickString(env.VITE_FIREBASE_PROJECT_ID, fallback.projectId),
+    storageBucket: pickString(env.VITE_FIREBASE_STORAGE_BUCKET, fallback.storageBucket),
+    messagingSenderId: pickString(env.VITE_FIREBASE_MESSAGING_SENDER_ID, fallback.messagingSenderId),
+    appId: pickString(env.VITE_FIREBASE_APP_ID, fallback.appId),
+    databaseId: pickString(env.VITE_FIREBASE_DATABASE_ID, fallback.firestoreDatabaseId),
+    appCheckSiteKey: pickString(env.VITE_FIREBASE_APPCHECK_SITE_KEY, fallback.recaptchaSiteKey),
+  };
+}
+
+export interface FirebaseRuntime {
+  app: FirebaseApp;
+  auth: Auth;
+  db: Firestore;
+  appCheck: AppCheck | null;
+  databaseId: string;
+}
+
+const config = readFirebaseConfig();
+
+export const isFirebaseConfigured = Boolean(
+  config.apiKey &&
+    config.authDomain &&
+    config.projectId &&
+    config.appId
+);
+
+let cachedRuntime: FirebaseRuntime | null = null;
+let connectionCheckStarted = false;
+let missingConfigWarned = false;
+
+/**
+ * Lazily initializes the single Firebase Web SDK instance from Vite env overrides
+ * with firebase-applet-config.json as fallback so deployed/shared builds always connect.
+ * Gracefully returns null when unconfigured so Guest / Local-Only mode works 100%.
+ */
+export function getFirebaseRuntime(): FirebaseRuntime | null {
+  if (!isFirebaseConfigured) {
+    if (!missingConfigWarned && typeof console !== 'undefined') {
+      missingConfigWarned = true;
+      console.warn('[Midad Firebase] Config incomplete; running in Guest-only mode.');
+    }
+    return null;
+  }
+  if (cachedRuntime) return cachedRuntime;
+
+  const app =
+    getApps().length > 0
+      ? getApp()
+      : initializeApp({
+          apiKey: config.apiKey,
+          authDomain: config.authDomain,
+          projectId: config.projectId,
+          storageBucket: config.storageBucket || undefined,
+          messagingSenderId: config.messagingSenderId || undefined,
+          appId: config.appId,
+        });
+
+  let appCheck: AppCheck | null = null;
+  if (typeof window !== 'undefined' && config.appCheckSiteKey) {
+    try {
+      appCheck = initializeAppCheck(app, {
+        provider: new ReCaptchaV3Provider(config.appCheckSiteKey),
+        isTokenAutoRefreshEnabled: true,
+      });
+    } catch {
+      appCheck = null;
+    }
+  }
+
+  const auth = getAuth(app);
+  const db = config.databaseId
+    ? getFirestore(app, config.databaseId)
+    : getFirestore(app);
+
+  cachedRuntime = {
+    app,
+    auth,
+    db,
+    appCheck,
+    databaseId: config.databaseId || '(default)',
+  };
+
+  if (typeof window !== 'undefined' && !connectionCheckStarted) {
+    connectionCheckStarted = true;
+    void testFirestoreConnection(db);
+  }
+
+  return cachedRuntime;
+}
+
+/**
+ * Lightweight, non-blocking server reachability probe on boot.
+ * Never crashes or blocks guest reading when offline.
+ */
+export async function testFirestoreConnection(db: Firestore): Promise<boolean> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('the client is offline')) {
+      return false;
+    }
+    // Permission-denied still confirms Firestore is reachable and enforcing rules.
+    return true;
+  }
+}

@@ -1,6 +1,6 @@
-import React, {useEffect, useState} from 'react';
-import {ChevronDown, Columns2, CloudDownload} from 'lucide-react';
-import {tafsirRepository} from '../../../../services';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {ChevronDown, Columns2, CloudDownload, RefreshCw} from 'lucide-react';
+import {tafsirRepository, type TafsirErrorKind} from '../../../../services/tafsirRepository';
 import type {TafsirEntryRecord} from '../../../../types';
 
 interface TafsirStudyTabProps {
@@ -15,9 +15,31 @@ interface TafsirStudyTabProps {
   onChangeFontScale: (scale: number) => void;
 }
 
+interface ColumnState {
+  entry: TafsirEntryRecord | null;
+  loading: boolean;
+  errorKind: TafsirErrorKind | null;
+}
+
+function getErrorCopy(kind: TafsirErrorKind | null): string {
+  switch (kind) {
+    case 'offline':
+      return 'لا يوجد اتصال بالإنترنت حالياً وهذا التفسير غير محفوظ لهذه الآية بعد.';
+    case 'timeout':
+      return 'استغرق جلب التفسير وقتاً أطول من المعتاد. تحقّق من الاتصال وأعد المحاولة.';
+    case 'http':
+      return 'تعذّر الوصول إلى مصدر التفسير في هذه اللحظة. يمكنك إعادة المحاولة بعد قليل.';
+    case 'empty':
+      return 'لم يتوفّر نص تفسير منفصل لهذه الآية في المصدر المختار.';
+    default:
+      return 'هذا التفسير غير محفوظ محلياً لهذه الآية بعد. يمكنك جلبه وحفظه دائماً على جهازك عند الاتصال.';
+  }
+}
+
 /**
  * Tafsir tab ("التفسير") with scholarly attribution header, independent font slider,
- * and Side-by-Side Comparison Mode (dual-column on wide screens / stacked cleanly on mobile).
+ * AbortController race cancellation, clean paragraph rendering (zero raw HTML),
+ * and Side-by-Side Comparison Mode.
  */
 export const TafsirStudyTab: React.FC<TafsirStudyTabProps> = ({
   ayahKey,
@@ -31,33 +53,52 @@ export const TafsirStudyTab: React.FC<TafsirStudyTabProps> = ({
   onChangeFontScale,
 }) => {
   const sources = tafsirRepository.listSources('tafsir');
-  const [primaryEntry, setPrimaryEntry] = useState<TafsirEntryRecord | null>(null);
-  const [secondaryEntry, setSecondaryEntry] = useState<TafsirEntryRecord | null>(null);
-  const [loadingPrimary, setLoadingPrimary] = useState(false);
-  const [loadingSecondary, setLoadingSecondary] = useState(false);
+  const [primary, setPrimary] = useState<ColumnState>({entry: null, loading: false, errorKind: null});
+  const [secondary, setSecondary] = useState<ColumnState>({entry: null, loading: false, errorKind: null});
 
-  const loadSource = async (
-    sourceId: string,
-    allowNetwork: boolean,
-    setEntry: (v: TafsirEntryRecord | null) => void,
-    setLoading: (b: boolean) => void
-  ) => {
-    setLoading(true);
-    const rec = await tafsirRepository.getEntry(ayahKey, sourceId, {allowNetwork});
-    setEntry(rec);
-    setLoading(false);
-  };
+  const primaryAbortRef = useRef<AbortController | null>(null);
+  const secondaryAbortRef = useRef<AbortController | null>(null);
+
+  const runFetch = useCallback(
+    async (
+      sourceId: string,
+      allowNetwork: boolean,
+      abortRef: React.MutableRefObject<AbortController | null>,
+      setter: React.Dispatch<React.SetStateAction<ColumnState>>
+    ) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setter((prev) => ({entry: prev.entry?.ayahKey === ayahKey && prev.entry?.sourceId === sourceId ? prev.entry : null, loading: true, errorKind: null}));
+      const res = await tafsirRepository.getEntryWithStatus(ayahKey, sourceId, {
+        allowNetwork,
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted || res.errorKind === 'aborted') return;
+      setter({entry: res.entry, loading: false, errorKind: res.errorKind});
+    },
+    [ayahKey]
+  );
 
   useEffect(() => {
-    void loadSource(primarySourceId, false, setPrimaryEntry, setLoadingPrimary);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ayahKey, primarySourceId]);
+    void runFetch(primarySourceId, true, primaryAbortRef, setPrimary);
+    return () => {
+      primaryAbortRef.current?.abort();
+    };
+  }, [ayahKey, primarySourceId, runFetch]);
 
   useEffect(() => {
-    if (!compareEnabled) return;
-    void loadSource(secondarySourceId, false, setSecondaryEntry, setLoadingSecondary);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ayahKey, secondarySourceId, compareEnabled]);
+    if (!compareEnabled) {
+      secondaryAbortRef.current?.abort();
+      return;
+    }
+    void runFetch(secondarySourceId, true, secondaryAbortRef, setSecondary);
+    return () => {
+      secondaryAbortRef.current?.abort();
+    };
+  }, [ayahKey, secondarySourceId, compareEnabled, runFetch]);
 
   const primaryMeta = tafsirRepository.getSource(primarySourceId);
   const secondaryMeta = tafsirRepository.getSource(secondarySourceId);
@@ -70,7 +111,7 @@ export const TafsirStudyTab: React.FC<TafsirStudyTabProps> = ({
           type="button"
           onClick={onToggleCompare}
           aria-pressed={compareEnabled}
-          className={`inline-flex items-center gap-1.5 px-3 min-h-[36px] text-xs rounded-md border transition-colors cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 px-3 min-h-[38px] text-xs rounded-md border transition-colors cursor-pointer ${
             compareEnabled
               ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
               : 'border-hairline bg-canvas text-ink-secondary hover:text-ink'
@@ -103,16 +144,12 @@ export const TafsirStudyTab: React.FC<TafsirStudyTabProps> = ({
           id="primary-tafsir-select"
           label="التفسير الأساسي"
           sourceId={primarySourceId}
-          sourceName={primaryMeta?.nameAr}
           authorAr={primaryMeta?.authorAr}
           sources={sources}
-          entry={primaryEntry}
-          loading={loadingPrimary}
+          state={primary}
           fontScale={tafsirFontScale}
           onChangeSource={onChangePrimarySource}
-          onFetchOffline={() =>
-            void loadSource(primarySourceId, true, setPrimaryEntry, setLoadingPrimary)
-          }
+          onRetry={() => void runFetch(primarySourceId, true, primaryAbortRef, setPrimary)}
         />
 
         {compareEnabled && (
@@ -120,16 +157,12 @@ export const TafsirStudyTab: React.FC<TafsirStudyTabProps> = ({
             id="secondary-tafsir-select"
             label="التفسير المقارن"
             sourceId={secondarySourceId}
-            sourceName={secondaryMeta?.nameAr}
             authorAr={secondaryMeta?.authorAr}
             sources={sources}
-            entry={secondaryEntry}
-            loading={loadingSecondary}
+            state={secondary}
             fontScale={tafsirFontScale}
             onChangeSource={onChangeSecondarySource}
-            onFetchOffline={() =>
-              void loadSource(secondarySourceId, true, setSecondaryEntry, setLoadingSecondary)
-            }
+            onRetry={() => void runFetch(secondarySourceId, true, secondaryAbortRef, setSecondary)}
           />
         )}
       </div>
@@ -141,14 +174,12 @@ interface TafsirColumnProps {
   id: string;
   label: string;
   sourceId: string;
-  sourceName?: string;
   authorAr?: string;
   sources: ReturnType<typeof tafsirRepository.listSources>;
-  entry: TafsirEntryRecord | null;
-  loading: boolean;
+  state: ColumnState;
   fontScale: number;
   onChangeSource: (id: string) => void;
-  onFetchOffline: () => void;
+  onRetry: () => void;
 }
 
 const TafsirColumn: React.FC<TafsirColumnProps> = ({
@@ -157,68 +188,89 @@ const TafsirColumn: React.FC<TafsirColumnProps> = ({
   sourceId,
   authorAr,
   sources,
-  entry,
-  loading,
+  state,
   fontScale,
   onChangeSource,
-  onFetchOffline,
-}) => (
-  <article className="p-4 rounded-lg bg-canvas border border-hairline space-y-3">
-    <div className="space-y-2 pb-2.5 border-b border-hairline">
-      <div className="relative inline-flex items-center">
-        <label htmlFor={id} className="sr-only">
-          {label}
-        </label>
-        <select
-          id={id}
-          value={sourceId}
-          onChange={(e) => onChangeSource(e.target.value)}
-          className="appearance-none text-xs font-medium text-ink bg-sheet border border-hairline rounded-md pr-2.5 pl-6 min-h-[34px] cursor-pointer"
-        >
-          {sources.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.nameAr}
-            </option>
-          ))}
-        </select>
-        <ChevronDown
-          size={12}
-          strokeWidth={1.5}
-          aria-hidden="true"
-          className="pointer-events-none absolute left-2 text-ink-muted"
-        />
-      </div>
-      {authorAr && <p className="text-[11px] text-ink-muted leading-snug">{authorAr}</p>}
-    </div>
+  onRetry,
+}) => {
+  const {entry, loading, errorKind} = state;
+  const paragraphs = entry
+    ? entry.text
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
 
-    {loading ? (
-      <p className="text-xs text-ink-muted py-4">جارٍ جلب التفسير وحفظه محلياً...</p>
-    ) : entry ? (
-      <div className="space-y-2">
-        <p
-          className="text-ink-secondary leading-[2] whitespace-pre-wrap"
-          style={{fontSize: `${0.92 * fontScale}rem`}}
-        >
-          {entry.text}
-        </p>
-        <p className="text-[11px] text-ink-muted pt-1 border-t border-hairline">
-          {entry.attribution}
-        </p>
+  return (
+    <article className="p-4 rounded-lg bg-canvas border border-hairline space-y-3">
+      <div className="space-y-2 pb-2.5 border-b border-hairline">
+        <div className="relative inline-flex items-center">
+          <label htmlFor={id} className="sr-only">
+            {label}
+          </label>
+          <select
+            id={id}
+            value={sourceId}
+            onChange={(e) => onChangeSource(e.target.value)}
+            className="appearance-none text-xs font-medium text-ink bg-sheet border border-hairline rounded-md pr-2.5 pl-6 min-h-[38px] cursor-pointer focus:border-[var(--midad-accent)] focus:outline-none"
+          >
+            {sources.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.nameAr}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            size={12}
+            strokeWidth={1.5}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-2 text-ink-muted"
+          />
+        </div>
+        {authorAr && <p className="text-[11px] text-ink-muted leading-snug">{authorAr}</p>}
       </div>
-    ) : (
-      <div className="py-4 space-y-3 text-center">
-        <p className="text-xs text-ink-muted leading-relaxed">
-          هذا التفسير غير محفوظ محلياً لهذه الآية بعد. يمكنك جلبه وحفظه دائماً على جهازك عند الاتصال.
-        </p>
-        <button
-          type="button"
-          onClick={onFetchOffline}
-          className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] text-xs font-medium rounded-md border border-hairline-strong text-ink hover:bg-[var(--midad-hover)] transition-colors cursor-pointer"
-        >
-          <CloudDownload size={13} strokeWidth={1.45} />
-          <span>جلب وحفظ للقراءة دون اتصال</span>
-        </button>
-      </div>
-    )}
-  </article>
-);
+
+      {loading && !entry ? (
+        <div role="status" aria-label="جارٍ تحميل التفسير" className="space-y-2.5 py-2 animate-pulse">
+          <div className="h-3.5 w-11/12 rounded bg-[var(--midad-hairline)]" />
+          <div className="h-3.5 w-full rounded bg-[var(--midad-hairline)]" />
+          <div className="h-3.5 w-5/6 rounded bg-[var(--midad-hairline)]" />
+          <div className="h-3.5 w-3/4 rounded bg-[var(--midad-hairline)]" />
+          <p className="pt-1 text-[11px] text-ink-muted">جارٍ جلب التفسير وحفظه محلياً...</p>
+        </div>
+      ) : entry ? (
+        <div className="space-y-3">
+          <div
+            className="space-y-3 text-ink-secondary leading-[2.05]"
+            style={{fontSize: `${0.92 * fontScale}rem`}}
+          >
+            {paragraphs.map((para, idx) => (
+              <p key={idx} className="whitespace-pre-line">
+                {para}
+              </p>
+            ))}
+          </div>
+          <p className="text-[11px] text-ink-muted pt-2 border-t border-hairline">
+            {entry.attribution}
+          </p>
+        </div>
+      ) : (
+        <div className="py-5 space-y-3 text-center">
+          <p className="text-xs text-ink-muted leading-relaxed">{getErrorCopy(errorKind)}</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-medium rounded-full border border-hairline-strong text-ink hover:border-[var(--midad-accent)] hover:text-accent transition-colors cursor-pointer"
+          >
+            {errorKind ? (
+              <RefreshCw size={13} strokeWidth={1.5} />
+            ) : (
+              <CloudDownload size={13} strokeWidth={1.5} />
+            )}
+            <span>{errorKind ? 'إعادة المحاولة' : 'جلب وحفظ للقراءة دون اتصال'}</span>
+          </button>
+        </div>
+      )}
+    </article>
+  );
+};

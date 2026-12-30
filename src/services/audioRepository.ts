@@ -38,7 +38,7 @@ export const audioRepository = {
     const reciter = this.getReciter(reciterId);
     const ayahKey = `${surahNumber}:${ayahNumber}`;
 
-    if (reciter.provider === 'mp3quran') {
+    if (reciter.provider === 'mp3quran' || reciter.provider === 'way2quran') {
       const surahUrl = reciterCatalog.resolveSurahStreamUrl(reciter, surahNumber) ?? '';
       return {
         ayahKey: `${surahNumber}:1`,

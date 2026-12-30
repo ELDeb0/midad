@@ -1,0 +1,341 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable hardened helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, key) {
+      return !(key in data) || (data[key] is int);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is int || data[key] is float);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isValidAyahKey(val) {
+      return val is string && val.size() >= 3 && val.size() <= 16 && val.matches('^[0-9]{1,3}:[0-9]{1,3}$');
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['displayName', 'email', 'gender', 'schemaVersion', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['displayName', 'email', 'gender', 'schemaVersion', 'createdAt', 'updatedAt'])
+        && data.displayName is string
+        && data.displayName.size() >= 5
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 160
+        && request.auth.token.email is string
+        && data.email.lower() == request.auth.token.email.lower()
+        && data.gender in ['male', 'female']
+        && data.schemaVersion == 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookmarkDoc(data) {
+      return data.keys().hasAll(['localId', 'ayahKey', 'updatedAt', 'syncedAt'])
+        && data.keys().size() <= 20
+        && data.keys().hasOnly([
+          'localId', 'ayahKey', 'surahNumber', 'ayahNumber', 'pageNumber',
+          'label', 'tone', 'ribbonId', 'colorHex', 'createdAt', 'updatedAt',
+          'syncedAt', 'deleted'
+        ])
+        && data.localId is string && data.localId.size() >= 1 && data.localId.size() <= 128
+        && isValidAyahKey(data.ayahKey)
+        && isOptionalInt(data, 'surahNumber')
+        && isOptionalInt(data, 'ayahNumber')
+        && isOptionalInt(data, 'pageNumber')
+        && isOptionalString(data, 'label', 160)
+        && isOptionalString(data, 'tone', 32)
+        && isOptionalString(data, 'ribbonId', 80)
+        && isOptionalString(data, 'colorHex', 16)
+        && isOptionalInt(data, 'createdAt')
+        && data.updatedAt is int
+        && data.syncedAt == request.time
+        && isOptionalBool(data, 'deleted');
+    }
+
+    function isValidNoteDoc(data) {
+      return data.keys().hasAll(['localId', 'ayahKey', 'body', 'updatedAt', 'syncedAt'])
+        && data.keys().size() <= 20
+        && data.keys().hasOnly([
+          'localId', 'ayahKey', 'surahNumber', 'ayahNumber', 'pageNumber',
+          'title', 'body', 'tags', 'createdAt', 'updatedAt', 'syncedAt', 'deleted'
+        ])
+        && data.localId is string && data.localId.size() >= 1 && data.localId.size() <= 128
+        && isValidAyahKey(data.ayahKey)
+        && isOptionalInt(data, 'surahNumber')
+        && isOptionalInt(data, 'ayahNumber')
+        && isOptionalInt(data, 'pageNumber')
+        && isOptionalString(data, 'title', 160)
+        && data.body is string && data.body.size() <= 8000
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 12 && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))))
+        && isOptionalInt(data, 'createdAt')
+        && data.updatedAt is int
+        && data.syncedAt == request.time
+        && isOptionalBool(data, 'deleted');
+    }
+
+    function isValidKhatmaDoc(data) {
+      return data.keys().hasAll(['localId', 'title', 'updatedAt', 'syncedAt'])
+        && data.keys().size() <= 20
+        && data.keys().hasOnly([
+          'localId', 'title', 'kind', 'targetDays', 'startPage', 'currentPage',
+          'completedPages', 'totalPages', 'pagesPerMinute', 'dailyTargetPages',
+          'targetEndDate', 'reminderEnabled', 'reminderTime', 'startedAt',
+          'updatedAt', 'isActive', 'syncedAt', 'deleted'
+        ])
+        && data.localId is string && data.localId.size() >= 1 && data.localId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isOptionalString(data, 'kind', 32)
+        && isOptionalInt(data, 'targetDays')
+        && isOptionalInt(data, 'startPage')
+        && isOptionalInt(data, 'currentPage')
+        && isOptionalInt(data, 'completedPages')
+        && isOptionalInt(data, 'totalPages')
+        && isOptionalNumber(data, 'pagesPerMinute')
+        && isOptionalNumber(data, 'dailyTargetPages')
+        && isOptionalInt(data, 'targetEndDate')
+        && isOptionalBool(data, 'reminderEnabled')
+        && isOptionalString(data, 'reminderTime', 16)
+        && isOptionalInt(data, 'startedAt')
+        && data.updatedAt is int
+        && isOptionalBool(data, 'isActive')
+        && data.syncedAt == request.time
+        && isOptionalBool(data, 'deleted');
+    }
+
+    function isValidHifzDoc(data) {
+      return data.keys().hasAll(['localId', 'ayahKey', 'status', 'updatedAt', 'syncedAt'])
+        && data.keys().size() <= 20
+        && data.keys().hasOnly([
+          'localId', 'ayahKey', 'surahNumber', 'ayahNumber', 'easeFactor',
+          'intervalDays', 'repetitions', 'lapses', 'dueAt', 'lastReviewedAt',
+          'status', 'peekCount', 'needsReinforcement', 'updatedAt', 'syncedAt', 'deleted'
+        ])
+        && data.localId is string && data.localId.size() >= 1 && data.localId.size() <= 128
+        && isValidAyahKey(data.ayahKey)
+        && isOptionalInt(data, 'surahNumber')
+        && isOptionalInt(data, 'ayahNumber')
+        && isOptionalNumber(data, 'easeFactor')
+        && isOptionalNumber(data, 'intervalDays')
+        && isOptionalInt(data, 'repetitions')
+        && isOptionalInt(data, 'lapses')
+        && isOptionalInt(data, 'dueAt')
+        && (!('lastReviewedAt' in data) || data.lastReviewedAt == null || data.lastReviewedAt is int)
+        && data.status in ['new', 'learning', 'review', 'mature']
+        && isOptionalInt(data, 'peekCount')
+        && isOptionalBool(data, 'needsReinforcement')
+        && data.updatedAt is int
+        && data.syncedAt == request.time
+        && isOptionalBool(data, 'deleted');
+    }
+
+    function isValidPreferencesDoc(data) {
+      return data.keys().hasAll(['localId', 'updatedAt', 'syncedAt'])
+        && data.keys().size() <= 20
+        && data.keys().hasOnly([
+          'localId', 'theme', 'readingMode', 'twoPageSpread', 'tajweedMode',
+          'activeReciterId', 'activeTafsirId', 'lastReadPage', 'lastReadAyahKey',
+          'keepScreenAwake', 'edgeTapNavigation', 'autoTurnPage', 'swipeDirection',
+          'normalizeVolume', 'seniorMode', 'quranFontScale', 'tafsirFontScale',
+          'useArabicIndicNumerals', 'updatedAt', 'syncedAt'
+        ])
+        && data.localId is string && data.localId.size() >= 1 && data.localId.size() <= 64
+        && (!('theme' in data) || data.theme in ['night', 'parchment', 'dawn', 'oled'])
+        && (!('readingMode' in data) || data.readingMode in ['page', 'verse'])
+        && isOptionalBool(data, 'twoPageSpread')
+        && (!('tajweedMode' in data) || data.tajweedMode in ['off', 'color', 'colorblind'])
+        && isOptionalString(data, 'activeReciterId', 128)
+        && isOptionalString(data, 'activeTafsirId', 128)
+        && isOptionalInt(data, 'lastReadPage')
+        && (!('lastReadAyahKey' in data) || isValidAyahKey(data.lastReadAyahKey))
+        && isOptionalBool(data, 'keepScreenAwake')
+        && isOptionalBool(data, 'edgeTapNavigation')
+        && isOptionalBool(data, 'autoTurnPage')
+        && (!('swipeDirection' in data) || data.swipeDirection in ['right-for-next', 'left-for-next'])
+        && isOptionalBool(data, 'normalizeVolume')
+        && isOptionalBool(data, 'seniorMode')
+        && isOptionalNumber(data, 'quranFontScale')
+        && isOptionalNumber(data, 'tafsirFontScale')
+        && isOptionalBool(data, 'useArabicIndicNumerals')
+        && data.updatedAt is int
+        && data.syncedAt == request.time;
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidAdhkarDoc(data) {
+      return data.keys().hasAll(['localId', 'dateKey', 'categoryId', 'completed', 'updatedAt', 'syncedAt'])
+        && data.keys().size() <= 20
+        && data.keys().hasOnly(['localId', 'dateKey', 'categoryId', 'completed', 'counts', 'updatedAt', 'syncedAt'])
+        && data.localId is string && data.localId.size() >= 1 && data.localId.size() <= 128
+        && isValidDateKey(data.dateKey)
+        && data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 40
+        && data.completed is bool
+        && (!('counts' in data) || (data.counts is map && data.counts.size() <= 80))
+        && data.updatedAt is int
+        && data.syncedAt == request.time;
+    }
+
+    function isValidWirdDoc(data) {
+      return data.keys().hasAll(['localId', 'kind', 'targetValue', 'updatedAt', 'syncedAt'])
+        && data.keys().size() <= 20
+        && data.keys().hasOnly([
+          'localId', 'kind', 'targetValue', 'targetLabelAr',
+          'linkedSurahNumber', 'linkedPageNumber', 'log', 'updatedAt', 'syncedAt'
+        ])
+        && data.localId is string && data.localId.size() >= 1 && data.localId.size() <= 64
+        && data.kind in ['pages', 'minutes', 'surah']
+        && data.targetValue is int
+        && isOptionalString(data, 'targetLabelAr', 120)
+        && isOptionalInt(data, 'linkedSurahNumber')
+        && isOptionalInt(data, 'linkedPageNumber')
+        && (!('log' in data) || (data.log is map && data.log.size() <= 400))
+        && data.updatedAt is int
+        && data.syncedAt == request.time;
+    }
+
+    function isValidPrayerLogDoc(data) {
+      return data.keys().hasAll(['localId', 'dateKey', 'updatedAt', 'syncedAt'])
+        && data.keys().size() <= 20
+        && data.keys().hasOnly([
+          'localId', 'dateKey', 'fard', 'sunnah', 'postPrayerTasbihDone', 'updatedAt', 'syncedAt'
+        ])
+        && data.localId is string && data.localId.size() >= 10 && data.localId.size() <= 16
+        && isValidDateKey(data.dateKey)
+        && (!('fard' in data) || (data.fard is map && data.fard.size() <= 10))
+        && (!('sunnah' in data) || (data.sunnah is map && data.sunnah.size() <= 12))
+        && (!('postPrayerTasbihDone' in data) || (data.postPrayerTasbihDone is map && data.postPrayerTasbihDone.size() <= 10))
+        && data.updatedAt is int
+        && data.syncedAt == request.time;
+    }
+
+    // --- User profile (PII strictly owner-only, zero privilege escalation) ---
+    match /users/{uid} {
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+      allow create: if isOwner(uid)
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(uid)
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gender', 'updatedAt']);
+      allow delete: if isOwner(uid) && isValidId(uid);
+
+      // --- Owner-only synced subcollections ---
+      match /bookmarks/{docId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+        allow list: if isOwner(uid) && isValidId(uid);
+        allow create: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidBookmarkDoc(incoming());
+        allow update: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidBookmarkDoc(incoming())
+          && incoming().localId == existing().localId;
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+      }
+
+      match /notes/{docId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+        allow list: if isOwner(uid) && isValidId(uid);
+        allow create: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidNoteDoc(incoming());
+        allow update: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidNoteDoc(incoming())
+          && incoming().localId == existing().localId;
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+      }
+
+      match /khatma/{docId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+        allow list: if isOwner(uid) && isValidId(uid);
+        allow create: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidKhatmaDoc(incoming());
+        allow update: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidKhatmaDoc(incoming())
+          && incoming().localId == existing().localId;
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+      }
+
+      match /hifz/{docId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+        allow list: if isOwner(uid) && isValidId(uid);
+        allow create: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidHifzDoc(incoming());
+        allow update: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidHifzDoc(incoming())
+          && incoming().localId == existing().localId;
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+      }
+
+      match /preferences/{docId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+        allow list: if isOwner(uid) && isValidId(uid);
+        allow create: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidPreferencesDoc(incoming());
+        allow update: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidPreferencesDoc(incoming())
+          && incoming().localId == existing().localId;
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+      }
+
+      match /adhkar/{docId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+        allow list: if isOwner(uid) && isValidId(uid);
+        allow create: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidAdhkarDoc(incoming());
+        allow update: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidAdhkarDoc(incoming())
+          && incoming().localId == existing().localId;
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+      }
+
+      match /wird/{docId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+        allow list: if isOwner(uid) && isValidId(uid);
+        allow create: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidWirdDoc(incoming());
+        allow update: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidWirdDoc(incoming())
+          && incoming().localId == existing().localId;
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+      }
+
+      match /prayers/{docId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+        allow list: if isOwner(uid) && isValidId(uid);
+        allow create: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidPrayerLogDoc(incoming());
+        allow update: if isOwner(uid) && isValidId(uid) && isValidId(docId) && isValidPrayerLogDoc(incoming())
+          && incoming().localId == existing().localId;
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(docId);
+      }
+    }
+  }
+}

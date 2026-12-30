@@ -285,7 +285,7 @@ export const UnifiedStudySheet: React.FC<UnifiedStudySheetProps> = ({
           </div>
 
           {/* Active tab content */}
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-5 py-4 space-y-5">
             {ayah && (
               <>
                 {activeTab !== 'words' && (

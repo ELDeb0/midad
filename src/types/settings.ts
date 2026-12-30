@@ -51,20 +51,24 @@ export interface PersistedSettingEntry {
 }
 
 /**
- * Primary 4 calm navigation destinations:
+ * Primary 5 calm balanced navigation destinations:
  * - home: الرئيسية (Home Sanctuary)
  * - reader: المصحف (Mushaf reading canvas)
- * - index: الفهرس (Unified Discovery Hub: Surahs | Juz | Bookmarks | Search)
- * - more: المزيد (Grouped editorial list hub)
+ * - adhkar: الأذكار (Adhkar & Duas Sanctuary + Animated Tasbih)
+ * - prayer: الصلاة (Prayer Times & Daily/Weekly Tracker)
+ * - more: المزيد (Grouped editorial list hub including الفهرس والبحث)
  *
- * Dedicated sub-pages reached cleanly from المزيد (each with RTL → Back header):
- * - khatma, hifz, reciters, notes, share, settings
+ * Dedicated sub-pages reached cleanly with RTL → Back header:
+ * - index, khatma, hifz, reciters, downloads, notes, share, settings, account
  * - notFound: dignified theme-matched 404 screen
  */
 export type AppView =
   | 'home'
   | 'reader'
   | 'index'
+  | 'adhkar'
+  | 'prayer'
+  | 'downloads'
   | 'more'
   | 'khatma'
   | 'hifz'
@@ -72,4 +76,5 @@ export type AppView =
   | 'notes'
   | 'share'
   | 'settings'
+  | 'account'
   | 'notFound';

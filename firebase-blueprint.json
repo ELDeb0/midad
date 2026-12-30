@@ -1,0 +1,249 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Strictly optional Midad account profile containing minimal identity metadata for cloud sync only. Zero privilege-escalation fields.",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 80,
+          "description": "Full name with at least two real words (Unicode Arabic/Latin letters only)."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160,
+          "description": "Lowercase email address matching request.auth.token.email. Immutable after creation."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"],
+          "description": "Selected gender option."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Schema version integer (1)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set strictly on account creation. Immutable."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated strictly on profile writes."
+        }
+      },
+      "required": ["displayName", "email", "gender", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "BookmarkSyncDoc": {
+      "title": "BookmarkSyncDoc",
+      "description": "Synced Mushaf silk ribbon bookmark belonging strictly to its owner.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ayahKey": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "surahNumber": { "type": "integer" },
+        "ayahNumber": { "type": "integer" },
+        "pageNumber": { "type": "integer" },
+        "label": { "type": "string", "maxLength": 160 },
+        "tone": { "type": "string", "maxLength": 32 },
+        "ribbonId": { "type": "string", "maxLength": 80 },
+        "colorHex": { "type": "string", "maxLength": 16 },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" },
+        "syncedAt": { "type": "string", "format": "date-time" },
+        "deleted": { "type": "boolean" }
+      },
+      "required": ["localId", "ayahKey", "updatedAt", "syncedAt"]
+    },
+    "NoteSyncDoc": {
+      "title": "NoteSyncDoc",
+      "description": "Synced personal Quran reflection/note belonging strictly to its owner.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ayahKey": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "surahNumber": { "type": "integer" },
+        "ayahNumber": { "type": "integer" },
+        "pageNumber": { "type": "integer" },
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 8000 },
+        "tags": { "type": "array" },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" },
+        "syncedAt": { "type": "string", "format": "date-time" },
+        "deleted": { "type": "boolean" }
+      },
+      "required": ["localId", "ayahKey", "body", "updatedAt", "syncedAt"]
+    },
+    "KhatmaSyncDoc": {
+      "title": "KhatmaSyncDoc",
+      "description": "Synced flexible Khatma reading plan belonging strictly to its owner.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kind": { "type": "string", "maxLength": 32 },
+        "targetDays": { "type": "integer" },
+        "startPage": { "type": "integer" },
+        "currentPage": { "type": "integer" },
+        "completedPages": { "type": "integer" },
+        "totalPages": { "type": "integer" },
+        "pagesPerMinute": { "type": "number" },
+        "dailyTargetPages": { "type": "number" },
+        "targetEndDate": { "type": "integer" },
+        "reminderEnabled": { "type": "boolean" },
+        "reminderTime": { "type": "string", "maxLength": 16 },
+        "startedAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "syncedAt": { "type": "string", "format": "date-time" },
+        "deleted": { "type": "boolean" }
+      },
+      "required": ["localId", "title", "updatedAt", "syncedAt"]
+    },
+    "HifzSyncDoc": {
+      "title": "HifzSyncDoc",
+      "description": "Synced spaced-repetition memorization item belonging strictly to its owner.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ayahKey": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "surahNumber": { "type": "integer" },
+        "ayahNumber": { "type": "integer" },
+        "easeFactor": { "type": "number" },
+        "intervalDays": { "type": "number" },
+        "repetitions": { "type": "integer" },
+        "lapses": { "type": "integer" },
+        "dueAt": { "type": "integer" },
+        "lastReviewedAt": { "type": "integer" },
+        "status": { "type": "string", "enum": ["new", "learning", "review", "mature"] },
+        "peekCount": { "type": "integer" },
+        "needsReinforcement": { "type": "boolean" },
+        "updatedAt": { "type": "integer" },
+        "syncedAt": { "type": "string", "format": "date-time" },
+        "deleted": { "type": "boolean" }
+      },
+      "required": ["localId", "ayahKey", "status", "updatedAt", "syncedAt"]
+    },
+    "PreferencesSyncDoc": {
+      "title": "PreferencesSyncDoc",
+      "description": "Synced reader appearance and typography preferences belonging strictly to its owner.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "theme": { "type": "string", "enum": ["night", "parchment", "dawn", "oled"] },
+        "readingMode": { "type": "string", "enum": ["page", "verse"] },
+        "twoPageSpread": { "type": "boolean" },
+        "tajweedMode": { "type": "string", "enum": ["off", "color", "colorblind"] },
+        "activeReciterId": { "type": "string", "maxLength": 128 },
+        "activeTafsirId": { "type": "string", "maxLength": 128 },
+        "lastReadPage": { "type": "integer" },
+        "lastReadAyahKey": { "type": "string", "maxLength": 16 },
+        "keepScreenAwake": { "type": "boolean" },
+        "edgeTapNavigation": { "type": "boolean" },
+        "autoTurnPage": { "type": "boolean" },
+        "swipeDirection": { "type": "string", "enum": ["right-for-next", "left-for-next"] },
+        "normalizeVolume": { "type": "boolean" },
+        "seniorMode": { "type": "boolean" },
+        "quranFontScale": { "type": "number" },
+        "tafsirFontScale": { "type": "number" },
+        "translationFontScale": { "type": "number" },
+        "useArabicIndicNumerals": { "type": "boolean" },
+        "updatedAt": { "type": "integer" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localId", "updatedAt", "syncedAt"]
+    },
+    "AdhkarSyncDoc": {
+      "title": "AdhkarSyncDoc",
+      "description": "Owner-only daily adhkar progress record.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "completed": { "type": "boolean" },
+        "counts": { "type": "object" },
+        "updatedAt": { "type": "integer" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localId", "dateKey", "categoryId", "completed", "updatedAt", "syncedAt"]
+    },
+    "WirdSyncDoc": {
+      "title": "WirdSyncDoc",
+      "description": "Owner-only daily Quran wird target and completion log.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "kind": { "type": "string", "enum": ["pages", "minutes", "surah"] },
+        "targetValue": { "type": "integer" },
+        "targetLabelAr": { "type": "string", "maxLength": 120 },
+        "linkedSurahNumber": { "type": "integer" },
+        "linkedPageNumber": { "type": "integer" },
+        "log": { "type": "object" },
+        "updatedAt": { "type": "integer" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localId", "kind", "targetValue", "updatedAt", "syncedAt"]
+    },
+    "PrayerLogSyncDoc": {
+      "title": "PrayerLogSyncDoc",
+      "description": "Owner-only daily prayer attendance and post-prayer tasbih completion record.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "string", "minLength": 10, "maxLength": 16 },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "fard": { "type": "object" },
+        "sunnah": { "type": "object" },
+        "postPrayerTasbihDone": { "type": "object" },
+        "updatedAt": { "type": "integer" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localId", "dateKey", "updatedAt", "syncedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document storing minimal display name, email, gender, schemaVersion, and server timestamps."
+    },
+    "/users/{uid}/bookmarks/{docId}": {
+      "schema": { "$ref": "#/entities/BookmarkSyncDoc" },
+      "description": "Owner-only synced Mushaf bookmarks."
+    },
+    "/users/{uid}/notes/{docId}": {
+      "schema": { "$ref": "#/entities/NoteSyncDoc" },
+      "description": "Owner-only synced personal reflections and notes."
+    },
+    "/users/{uid}/khatma/{docId}": {
+      "schema": { "$ref": "#/entities/KhatmaSyncDoc" },
+      "description": "Owner-only synced flexible Khatma plans."
+    },
+    "/users/{uid}/hifz/{docId}": {
+      "schema": { "$ref": "#/entities/HifzSyncDoc" },
+      "description": "Owner-only synced memorization progress items."
+    },
+    "/users/{uid}/preferences/{docId}": {
+      "schema": { "$ref": "#/entities/PreferencesSyncDoc" },
+      "description": "Owner-only synced reader preferences."
+    },
+    "/users/{uid}/adhkar/{docId}": {
+      "schema": { "$ref": "#/entities/AdhkarSyncDoc" },
+      "description": "Owner-only synced daily adhkar progress records."
+    },
+    "/users/{uid}/wird/{docId}": {
+      "schema": { "$ref": "#/entities/WirdSyncDoc" },
+      "description": "Owner-only synced daily wird habit record."
+    },
+    "/users/{uid}/prayers/{docId}": {
+      "schema": { "$ref": "#/entities/PrayerLogSyncDoc" },
+      "description": "Owner-only synced daily prayer log and post-prayer tasbih completion."
+    }
+  }
+}

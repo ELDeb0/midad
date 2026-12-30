@@ -1,10 +1,12 @@
 import React, {useEffect, useRef} from 'react';
 import {Headphones} from 'lucide-react';
 import {MidadLogo} from '../brand/MidadBrand';
+import {AccountHeaderCta} from './AccountHeaderCta';
 
 interface MobileHeaderProps {
   onGoHome: () => void;
   onPlayContext: () => void;
+  onOpenAccount: (tab?: 'signin' | 'signup') => void;
   isPlaying: boolean;
   hiddenForFocus?: boolean;
 }
@@ -16,6 +18,7 @@ interface MobileHeaderProps {
 export const MobileHeader: React.FC<MobileHeaderProps> = ({
   onGoHome,
   onPlayContext,
+  onOpenAccount,
   isPlaying,
   hiddenForFocus = false,
 }) => {
@@ -49,26 +52,29 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
       }`}
       style={{backgroundColor: 'var(--midad-surface-bar)'}}
     >
-      <div className="h-full px-4 flex items-center justify-between gap-4 min-w-0">
+      <div className="h-full px-3 min-[390px]:px-4 flex items-center justify-between gap-2 min-w-0">
         <button
           type="button"
           onClick={onGoHome}
           className="inline-flex items-center min-h-[44px] whitespace-nowrap shrink-0 cursor-pointer overflow-visible"
           aria-label="مِداد — الرئيسية"
         >
-          <MidadLogo size={26} variant="lockup" showLatinOnDesktop={false} />
+          <MidadLogo size={24} variant="lockup" showLatinOnDesktop={false} />
         </button>
 
-        <button
-          type="button"
-          onClick={onPlayContext}
-          aria-label={isPlaying ? 'إيقاف التلاوة مؤقتاً' : 'تلاوة الصفحة الحالية'}
-          className={`min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-md transition-colors cursor-pointer shrink-0 ${
-            isPlaying ? 'text-accent' : 'text-ink-muted hover:text-ink'
-          }`}
-        >
-          <Headphones size={18} strokeWidth={1.4} />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <AccountHeaderCta onOpenAccount={onOpenAccount} compactMobile />
+          <button
+            type="button"
+            onClick={onPlayContext}
+            aria-label={isPlaying ? 'إيقاف التلاوة مؤقتاً' : 'تلاوة الصفحة الحالية'}
+            className={`min-w-[40px] min-h-[44px] inline-flex items-center justify-center rounded-md transition-colors cursor-pointer shrink-0 ${
+              isPlaying ? 'text-accent' : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            <Headphones size={18} strokeWidth={1.4} />
+          </button>
+        </div>
       </div>
     </header>
   );

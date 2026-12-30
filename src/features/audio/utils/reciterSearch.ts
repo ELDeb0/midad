@@ -129,6 +129,14 @@ export function matchesReciterQuery(reciter: ReciterProfile, rawQuery: string): 
   if (reciter.nameEn.toLowerCase().includes(qLower)) return true;
   if ((reciter.riwayahLabelAr ?? '').toLowerCase().includes(qLower)) return true;
   if (reciter.id.toLowerCase().includes(qLower)) return true;
+  if (reciter.searchAliases && reciter.searchAliases.length > 0) {
+    for (const alias of reciter.searchAliases) {
+      const aNorm = normalizeReciterArabic(alias);
+      const aCompact = aNorm.replace(/\s+/g, '');
+      if (qNorm && (aNorm.includes(qNorm) || aCompact.includes(qCompact))) return true;
+      if (alias.toLowerCase().includes(qLower)) return true;
+    }
+  }
   return false;
 }
 

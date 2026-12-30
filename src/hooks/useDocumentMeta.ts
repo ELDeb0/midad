@@ -108,6 +108,31 @@ export function resolveRouteMeta(input: DocumentMetaInput): {
         'الوصول السريع إلى الختمة المرنة ومختبر الحفظ ومكتبة القُرّاء واستوديو بطاقة الآية والملاحظات والإعدادات.';
       canonicalPath = '/more';
       break;
+    case 'adhkar':
+      title = `الأذكار والأدعية الموثّقة والسبحة الهادئة | ${SITE_NAME_AR}`;
+      description =
+        'أذكار الصباح والمساء والنوم والاستيقاظ وما بعد الصلاة ورمضان والسفر والاستخارة ودعاء ختم القرآن مع عداد تسبيح تفاعلي يعمل دون اتصال.';
+      canonicalPath = '/adhkar';
+      break;
+    case 'prayer':
+      title = `مواقيت الصلاة ومتابعة الفرائض | ${SITE_NAME_AR}`;
+      description =
+        'مواقيت الصلاة الدقيقة حسب مدينتك دون تتبع خفي، مع حفظ الشهر كاملاً أوفلاين وجدول متابعة يومي وأسبوعي هادئ للصلوات.';
+      canonicalPath = '/prayer';
+      break;
+    case 'downloads':
+      title = `مركز التحميلات والعمل دون اتصال | ${SITE_NAME_AR}`;
+      description =
+        'اختر وحمّل النص القرآني والتفاسير والأذكار ومواقيت الصلاة والتلاوات الصوتية للاستماع والقراءة بدون إنترنت.';
+      canonicalPath = '/downloads';
+      break;
+    case 'account':
+      title = `الحساب والمزامنة السحابية | ${SITE_NAME_AR}`;
+      description =
+        'حساب اختياري لحفظ فواصل وملاحظات وختمة مِداد ومزامنتها عبر أجهزتك بخصوصية تامة ودون إعلانات.';
+      canonicalPath = '/account';
+      robots = 'noindex, nofollow';
+      break;
     case 'notFound':
       title = `الصفحة غير موجودة | ${SITE_NAME_AR}`;
       description = 'الرابط المطلوب غير موجود، يمكنك العودة مباشرة إلى المصحف الشريف أو الرئيسية.';

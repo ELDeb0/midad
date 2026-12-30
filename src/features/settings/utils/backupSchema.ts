@@ -1,13 +1,16 @@
 import type {
+  AdhkarProgressRecord,
   AppSettings,
   BookmarkRecord,
+  DailyWirdRecord,
   HifzSrsRecord,
   KhatmaPlanRecord,
   NoteRecord,
+  PrayerLogRecord,
   SilkRibbonDefinition,
 } from '../../../types';
 
-export const MIDAD_BACKUP_SCHEMA_VERSION = 1;
+export const MIDAD_BACKUP_SCHEMA_VERSION = 2;
 
 export interface MidadBackupPayload {
   app: 'midad';
@@ -20,6 +23,9 @@ export interface MidadBackupPayload {
     khatmaPlans: KhatmaPlanRecord[];
     hifzSrs: HifzSrsRecord[];
     settings: AppSettings | null;
+    adhkarProgress?: AdhkarProgressRecord[];
+    dailyWird?: DailyWirdRecord | null;
+    prayerLog?: PrayerLogRecord[];
   };
 }
 
@@ -32,6 +38,8 @@ export interface BackupValidationResult {
     notes: number;
     khatmaPlans: number;
     hifzItems: number;
+    adhkarEntries?: number;
+    prayerDays?: number;
   };
 }
 
@@ -82,6 +90,12 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
       notes: payload.data.notes.length,
       khatmaPlans: payload.data.khatmaPlans.length,
       hifzItems: payload.data.hifzSrs.length,
+      adhkarEntries: Array.isArray(payload.data.adhkarProgress)
+        ? payload.data.adhkarProgress.length
+        : 0,
+      prayerDays: Array.isArray(payload.data.prayerLog)
+        ? payload.data.prayerLog.length
+        : 0,
     },
   };
 }

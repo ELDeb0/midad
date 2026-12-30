@@ -14,11 +14,13 @@ import {
 interface StorageManagerProps {
   useArabicIndic: boolean;
   onSettingsImported?: () => void;
+  onOpenAccount?: () => void;
 }
 
 export const StorageManager: React.FC<StorageManagerProps> = ({
   useArabicIndic,
   onSettingsImported,
+  onOpenAccount,
 }) => {
   const [usageBytes, setUsageBytes] = useState<number>(0);
   const [quotaBytes, setQuotaBytes] = useState<number>(0);
@@ -87,13 +89,26 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
   };
 
   const handleExportBackup = async () => {
-    const [bookmarks, silkRibbons, notes, khatmaPlans, hifzSrs, settingsEntry] = await Promise.all([
+    const [
+      bookmarks,
+      silkRibbons,
+      notes,
+      khatmaPlans,
+      hifzSrs,
+      settingsEntry,
+      adhkarProgress,
+      dailyWird,
+      prayerLog,
+    ] = await Promise.all([
       db.bookmarks.toArray(),
       db.silkRibbons.toArray(),
       db.notes.toArray(),
       db.khatmaPlans.toArray(),
       db.hifzSrs.toArray(),
       db.settings.get('primary'),
+      db.adhkarProgress.toArray(),
+      db.dailyWird.get('primary'),
+      db.prayerLog.toArray(),
     ]);
 
     const payload: MidadBackupPayload = {
@@ -107,6 +122,9 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
         khatmaPlans,
         hifzSrs,
         settings: settingsEntry?.value ?? null,
+        adhkarProgress,
+        dailyWird: dailyWird ?? null,
+        prayerLog,
       },
     };
 
@@ -139,7 +157,17 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
 
     await db.transaction(
       'rw',
-      [db.bookmarks, db.silkRibbons, db.notes, db.khatmaPlans, db.hifzSrs, db.settings],
+      [
+        db.bookmarks,
+        db.silkRibbons,
+        db.notes,
+        db.khatmaPlans,
+        db.hifzSrs,
+        db.settings,
+        db.adhkarProgress,
+        db.dailyWird,
+        db.prayerLog,
+      ],
       async () => {
         if (mode === 'replace') {
           await Promise.all([
@@ -148,6 +176,9 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
             db.notes.clear(),
             db.khatmaPlans.clear(),
             db.hifzSrs.clear(),
+            db.adhkarProgress.clear(),
+            db.dailyWird.clear(),
+            db.prayerLog.clear(),
           ]);
         }
         if (data.bookmarks.length > 0) await db.bookmarks.bulkPut(data.bookmarks);
@@ -155,6 +186,15 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
         if (data.notes.length > 0) await db.notes.bulkPut(data.notes);
         if (data.khatmaPlans.length > 0) await db.khatmaPlans.bulkPut(data.khatmaPlans);
         if (data.hifzSrs.length > 0) await db.hifzSrs.bulkPut(data.hifzSrs);
+        if (Array.isArray(data.adhkarProgress) && data.adhkarProgress.length > 0) {
+          await db.adhkarProgress.bulkPut(data.adhkarProgress);
+        }
+        if (data.dailyWird) {
+          await db.dailyWird.put(data.dailyWird);
+        }
+        if (Array.isArray(data.prayerLog) && data.prayerLog.length > 0) {
+          await db.prayerLog.bulkPut(data.prayerLog);
+        }
         if (data.settings) {
           await db.settings.put({
             key: 'primary',
@@ -268,6 +308,18 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
           onChange={(e) => void handlePickImportFile(e)}
         />
       </div>
+
+      {onOpenAccount && (
+        <p className="text-xs text-ink-muted">
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            className="text-accent hover:underline cursor-pointer"
+          >
+            أو احفظ بياناتك سحابياً بحساب اختياري
+          </button>
+        </p>
+      )}
 
       {/* Merge / Replace Prompt when a valid backup file is chosen */}
       {pendingImport && (

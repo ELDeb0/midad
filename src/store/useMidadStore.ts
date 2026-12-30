@@ -34,6 +34,7 @@ import {
   parseRoute,
   popOverlayHistoryIfActive,
   pushOverlayHistory,
+  type AccountTabId,
   type IndexTabId,
   type ParsedRoute,
   type SettingsSectionId,
@@ -130,6 +131,9 @@ interface MidadStoreState {
   activeView: AppView;
   indexTab: IndexTabId;
   settingsSection: SettingsSectionId;
+  adhkarCategoryId: string | null;
+  authTab: AccountTabId | undefined;
+  shareTarget: {surah: number; ayah: number} | null;
   railExpanded: boolean;
   focusMode: boolean;
   currentPage: number;
@@ -233,6 +237,12 @@ export const useMidadStore = create<MidadStoreState>((set, get) => ({
   activeView: initialRoute.view,
   indexTab: initialRoute.indexTab ?? 'surahs',
   settingsSection: initialRoute.settingsSection ?? 'all',
+  adhkarCategoryId: initialRoute.adhkarCategoryId ?? null,
+  authTab: initialRoute.authTab,
+  shareTarget:
+    initialRoute.view === 'share' && initialRoute.surah && initialRoute.ayah
+      ? {surah: initialRoute.surah, ayah: initialRoute.ayah}
+      : null,
   railExpanded: false,
   focusMode: false,
   currentPage: clampMushafPage(initialDeepLinkPage ?? initialLastRead.pageNumber),
@@ -269,6 +279,14 @@ export const useMidadStore = create<MidadStoreState>((set, get) => ({
         activeView: route.view,
         indexTab: route.indexTab ?? state.indexTab,
         settingsSection: route.settingsSection ?? (route.view === 'settings' ? 'all' : state.settingsSection),
+        adhkarCategoryId: route.view === 'adhkar' ? route.adhkarCategoryId ?? null : state.adhkarCategoryId,
+        authTab: route.view === 'account' ? route.authTab : state.authTab,
+        shareTarget:
+          route.view === 'share'
+            ? route.surah && route.ayah
+              ? {surah: route.surah, ayah: route.ayah}
+              : null
+            : state.shareTarget,
         currentPage: routePage ? clampMushafPage(routePage) : state.currentPage,
         selectedAyahKey:
           route.surah && route.ayah

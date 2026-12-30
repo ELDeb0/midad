@@ -69,6 +69,7 @@ if (!self.define) {
 }
 define(['./workbox-6c4a2d52'], (function (workbox) { 'use strict';
 
+  importScripts("/sw-notifications.js");
   self.addEventListener('message', event => {
     if (event.data && event.data.type === 'SKIP_WAITING') {
       self.skipWaiting();
@@ -85,7 +86,7 @@ define(['./workbox-6c4a2d52'], (function (workbox) { 'use strict';
     "revision": "3ca0b8505b4bec776b69afdba2768812"
   }, {
     "url": "index.html",
-    "revision": "0.9j61f1fncs8"
+    "revision": "0.o7sbvpeho2g"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {

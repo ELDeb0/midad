@@ -2,15 +2,19 @@ import React from 'react';
 import {
   ChevronLeft,
   Compass,
+  Download,
   HardDrive,
   Headphones,
   HelpCircle,
   Image,
+  List,
   PenLine,
   Repeat,
   ShieldCheck,
   Type,
+  User as UserIcon,
 } from 'lucide-react';
+import {useAuth} from '../../features/account';
 import type {ParsedRoute} from '../../router/midadRouter';
 
 interface MoreHubViewProps {
@@ -30,11 +34,18 @@ const GROUPS: readonly {
   rows: readonly MoreRow[];
 }[] = [
   {
-    heading: 'العبادة والحفظ',
+    heading: 'القرآن والعبادة',
     rows: [
       {
+        id: 'index',
+        title: 'الفهرس والبحث',
+        description: 'السور والأجزاء وصفحات المصحف والبحث السريع في الآيات.',
+        Icon: List,
+        route: {view: 'index'},
+      },
+      {
         id: 'khatma',
-        title: 'الختمة المرنة',
+        title: 'الختمة والورد اليومي',
         description: 'خطة قراءة يومية هادئة تُعيد توزيع الصفحات بلطف دون ضغط.',
         Icon: Compass,
         route: {view: 'khatma'},
@@ -60,10 +71,17 @@ const GROUPS: readonly {
     rows: [
       {
         id: 'reciters',
-        title: 'الشيوخ والتحميلات',
-        description: 'اختيار القارئ المعتمد وتنزيل السور والأجزاء للاستماع أوفلاين.',
+        title: 'الشيوخ والتلاوات',
+        description: 'اختيار القارئ المعتمد (بمن فيهم عبد الرحمن مسعد) ومعاينة الأصوات.',
         Icon: Headphones,
         route: {view: 'reciters'},
+      },
+      {
+        id: 'downloads',
+        title: 'مركز التحميلات والأوفلاين',
+        description: 'إدارة حزم المصحف والتفسير والصوتيات ومواقيت الصلاة على جهازك.',
+        Icon: Download,
+        route: {view: 'downloads'},
       },
       {
         id: 'appearance',
@@ -86,8 +104,8 @@ const GROUPS: readonly {
     rows: [
       {
         id: 'storage',
-        title: 'حالة الأوفلاين والنسخ الاحتياطي',
-        description: 'معاينة المساحة المستخدمة، تنظيف الملفات المؤقتة، وتصدير أو استيراد نسخة احتياطية.',
+        title: 'النسخ الاحتياطي وإدارة البيانات',
+        description: 'تصدير أو استيراد نسخة احتياطية كاملة وإدارة مساحة التطبيق.',
         Icon: HardDrive,
         route: {view: 'settings', settingsSection: 'storage'},
       },
@@ -114,6 +132,18 @@ const GROUPS: readonly {
  * (strictly a single-column readable list with 1-line explanations — NEVER an icon grid).
  */
 export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
+  const {user, profile} = useAuth();
+
+  const accountRow: MoreRow = {
+    id: 'account',
+    title: 'الحساب والمزامنة السحابية',
+    description: user
+      ? `${profile?.displayName || user.displayName || 'حسابك مفعّل'} • مزامنة اختيارية خاصة`
+      : 'تسجيل الدخول أو إنشاء حساب اختياري لمزامنة فواصلك وملاحظاتك عبر الأجهزة.',
+    Icon: UserIcon,
+    route: {view: 'account'},
+  };
+
   return (
     <div className="max-w-2xl mx-auto px-4 sm:px-6 md:px-10 pt-8 md:pt-12 pb-bottom-stack space-y-9">
       <header className="space-y-1.5">
@@ -125,42 +155,46 @@ export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
         </p>
       </header>
 
-      {GROUPS.map((group) => (
-        <section key={group.heading} aria-label={group.heading} className="space-y-2.5">
-          <h2 className="text-xs font-medium text-ink-muted px-1 tracking-wide">
-            {group.heading}
-          </h2>
-          <ul className="divide-y divide-[var(--midad-hairline)] bg-sheet border border-hairline rounded-xl overflow-hidden">
-            {group.rows.map(({id, title, description, Icon, route}) => (
-              <li key={id}>
-                <button
-                  type="button"
-                  onClick={() => onNavigate(route)}
-                  className="w-full px-4 py-4 min-h-[68px] flex items-center justify-between gap-4 text-right hover:bg-[var(--midad-hover)] transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <span className="w-9 h-9 rounded-lg bg-accent-soft/60 flex items-center justify-center text-accent shrink-0">
-                      <Icon size={17} strokeWidth={1.5} />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-ink leading-snug">{title}</p>
-                      <p className="text-xs text-ink-muted mt-0.5 leading-relaxed line-clamp-2">
-                        {description}
-                      </p>
+      {GROUPS.map((group) => {
+        const rows =
+          group.heading === 'التطبيق' ? [accountRow, ...group.rows] : group.rows;
+        return (
+          <section key={group.heading} aria-label={group.heading} className="space-y-2.5">
+            <h2 className="text-xs font-medium text-ink-muted px-1 tracking-wide">
+              {group.heading}
+            </h2>
+            <ul className="divide-y divide-[var(--midad-hairline)] bg-sheet border border-hairline rounded-xl overflow-hidden">
+              {rows.map(({id, title, description, Icon, route}) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(route)}
+                    className="w-full px-4 py-4 min-h-[68px] flex items-center justify-between gap-4 text-right hover:bg-[var(--midad-hover)] transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <span className="w-9 h-9 rounded-lg bg-accent-soft/60 flex items-center justify-center text-accent shrink-0">
+                        <Icon size={17} strokeWidth={1.5} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ink leading-snug">{title}</p>
+                        <p className="text-xs text-ink-muted mt-0.5 leading-relaxed line-clamp-2">
+                          {description}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <ChevronLeft
-                    size={16}
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                    className="text-ink-muted shrink-0"
-                  />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+                    <ChevronLeft
+                      size={16}
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                      className="text-ink-muted shrink-0"
+                    />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </div>
   );
 };

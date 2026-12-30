@@ -315,7 +315,10 @@ export function useReciterPreview(sheetOpen: boolean): ReciterPreviewState {
       if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
       const reciter = reciterCatalog.getById(reciterId);
       const previewSurah =
-        reciter.surahList && reciter.surahList.length > 0 && !reciter.surahList.includes(1)
+        reciter.previewSurahNumber &&
+        (!reciter.surahList || reciter.surahList.includes(reciter.previewSurahNumber))
+          ? reciter.previewSurahNumber
+          : reciter.surahList && reciter.surahList.length > 0 && !reciter.surahList.includes(1)
           ? reciter.surahList[0]
           : 1;
 

@@ -9,6 +9,7 @@ import {HairlineRule} from '../icons/MidadGeometry';
 import {SubPageHeader} from '../layout/SubPageHeader';
 import {StorageManager} from '../../features/settings/StorageManager';
 import {SourcesPrivacyPanel} from '../../features/settings/SourcesPrivacyPanel';
+import {PrayerNotificationsSheet} from '../../features/prayer/components/PrayerNotificationsSheet';
 
 interface SettingsViewProps {
   section?: SettingsSectionId;
@@ -23,6 +24,8 @@ interface SettingsViewProps {
   onUpdateTypography: (partial: Partial<AppSettings['typography']>) => void;
   onReloadSettings?: () => void;
   onOpenReader?: () => void;
+  onOpenAccount?: () => void;
+  onToast?: (message: string) => void;
 }
 
 const GUIDE_ITEMS = [
@@ -66,6 +69,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateTypography,
   onReloadSettings,
   onOpenReader,
+  onOpenAccount,
+  onToast,
 }) => {
   const [editions, setEditions] = useState<QuranEdition[]>([]);
 
@@ -453,6 +458,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
           </section>
+          <HairlineRule />
+
+          {/* Prayer Time Notification Preferences */}
+          <section aria-labelledby="prayer-notif-heading" className="space-y-4">
+            <h2 id="prayer-notif-heading" className="text-base font-medium text-ink">
+              تنبيهات أوقات الصلاة (اختيارية)
+            </h2>
+            <PrayerNotificationsSheet embedded onToast={onToast} />
+          </section>
         </div>
       )}
 
@@ -461,6 +475,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <StorageManager
             useArabicIndic={settings.typography.useArabicIndicNumerals}
             onSettingsImported={onReloadSettings}
+            onOpenAccount={onOpenAccount}
           />
         </div>
       )}

@@ -180,3 +180,45 @@ test('extractReciterInitial, buildBaseReciterKey, classifyRiwayahKey, classifySt
   assert.equal(classifyStyleAr('حفص عن عاصم - المصحف المجود'), 'مجود');
   assert.equal(classifyStyleAr('حفص عن عاصم - مرتل'), 'مرتل');
 });
+
+test('matchesReciterQuery finds Sheikh Abdulrahman Mossad via Arabic and English aliases', () => {
+  const mossad: ReciterProfile = {
+    id: 'abdulrahman-mossad',
+    nameAr: 'عبد الرحمن مسعد',
+    nameEn: 'Abdul Rahman Musaad',
+    searchAliases: [
+      'عبدالرحمن مسعد',
+      'عبد الرحمن مسعد',
+      'مسعد',
+      'abdulrahman mossad',
+      'abdelrahman mossad',
+      'mossad',
+      'musaad',
+    ],
+    previewSurahNumber: 67,
+    styleAr: 'مرتل',
+    riwayah: 'hafs',
+    riwayahLabelAr: 'حفص عن عاصم',
+    provider: 'way2quran',
+    providerPath: 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/',
+    surahServerUrl: 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/',
+    surahList: [11, 15, 17, 25, 32, 49, 67, 73, 78, 87, 88, 93, 94, 95, 100, 101, 107, 112, 113, 114],
+    surahTotal: 20,
+    availableBitrates: [128],
+    defaultBitrate: 128,
+    supportsAyahGapless: false,
+    syncMode: 'surah',
+    school: 'modern',
+    attributionNote: 'Way2Quran',
+  };
+
+  assert.equal(matchesReciterQuery(mossad, 'عبدالرحمن مسعد'), true);
+  assert.equal(matchesReciterQuery(mossad, 'عبد الرحمن مسعد'), true);
+  assert.equal(matchesReciterQuery(mossad, 'مسعد'), true);
+  assert.equal(matchesReciterQuery(mossad, 'mossad'), true);
+  assert.equal(matchesReciterQuery(mossad, 'musaad'), true);
+  assert.equal(matchesReciterQuery(mossad, 'abdelrahman mossad'), true);
+  assert.equal(mossad.surahList?.includes(1), false);
+  assert.equal(mossad.surahList?.includes(67), true);
+  assert.equal(mossad.surahList?.length, 20);
+});

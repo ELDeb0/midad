@@ -544,8 +544,50 @@ export async function renderShareCardToCanvas(
   ctx.restore();
 }
 
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const parts = dataUrl.split(',');
+    if (parts.length < 2) return null;
+    const mimeMatch = parts[0].match(/:(.*?);/);
+    const mime = mimeMatch?.[1] ?? 'image/png';
+    const binary = atob(parts[1]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], {type: mime});
+  } catch {
+    return null;
+  }
+}
+
 export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob), 'image/png', 1);
+    try {
+      canvas.toBlob(
+        (blob) => {
+          if (blob) {
+            resolve(blob);
+            return;
+          }
+          try {
+            resolve(dataUrlToBlob(canvas.toDataURL('image/png', 1)));
+          } catch {
+            resolve(null);
+          }
+        },
+        'image/png',
+        1
+      );
+    } catch {
+      try {
+        resolve(dataUrlToBlob(canvas.toDataURL('image/png', 1)));
+      } catch {
+        resolve(null);
+      }
+    }
   });
 }

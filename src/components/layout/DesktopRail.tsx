@@ -1,41 +1,44 @@
 import React from 'react';
 import {
   BookOpen,
+  Clock,
   Headphones,
   Home,
-  List,
   MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
+  Sparkles,
 } from 'lucide-react';
 import type {AppView} from '../../types';
 import {getTopLevelNavDestination} from '../../router/midadRouter';
 import {MidadLogo} from '../brand/MidadBrand';
+import type {TopLevelNavDest} from './MobileTabBar';
 
 interface DesktopRailProps {
   activeView: AppView;
   expanded: boolean;
   isPlaying: boolean;
   hiddenForFocus?: boolean;
-  onSelectDestination: (dest: 'home' | 'reader' | 'index' | 'more') => void;
+  onSelectDestination: (dest: TopLevelNavDest) => void;
   onToggleExpand: () => void;
   onPlayContext: () => void;
 }
 
 const RAIL_ITEMS: readonly {
-  id: 'home' | 'reader' | 'index' | 'more';
+  id: TopLevelNavDest;
   label: string;
   Icon: React.FC<{size?: number; strokeWidth?: number; className?: string}>;
   isPrimary?: boolean;
 }[] = [
   {id: 'home', label: 'الرئيسية', Icon: Home},
   {id: 'reader', label: 'المصحف', Icon: BookOpen, isPrimary: true},
-  {id: 'index', label: 'الفهرس', Icon: List},
+  {id: 'adhkar', label: 'الأذكار', Icon: Sparkles},
+  {id: 'prayer', label: 'الصلاة', Icon: Clock},
   {id: 'more', label: 'المزيد', Icon: MoreHorizontal},
 ];
 
 /**
- * Quiet collapsible slim RTL right rail mirroring the EXACT same 4 primary destinations
+ * Quiet collapsible slim RTL right rail mirroring the EXACT same 5 primary destinations
  * as MobileTabBar, keeping orientation crystal clear across desktop & tablet landscape.
  */
 export const DesktopRail: React.FC<DesktopRailProps> = ({

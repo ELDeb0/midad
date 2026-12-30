@@ -1,16 +1,18 @@
-import React, {useMemo, useState} from 'react';
-import {ChevronLeft, Trash2} from 'lucide-react';
+import React, {useEffect, useMemo, useState} from 'react';
+import {BookOpen, ChevronLeft, Copy, Hand, Share2, SlidersHorizontal, Trash2} from 'lucide-react';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {db} from '../../db/schema';
 import {audioRepository, quranRepository, reciterCatalog} from '../../services';
-import type {TypographySettings} from '../../types';
+import type {AyahRecord, TypographySettings} from '../../types';
 import {SubPageHeader} from '../layout/SubPageHeader';
 import {PWAInstallButton} from '../pwa/PWAInstallButton';
 import {OfflineDownloadManager} from '../../features/downloads';
 import {HifzRevisionPanel, MutashabihatModal} from '../../features/hifz';
 import {KhatmaPlannerPanel, ShareCardStudio} from '../../features/tools';
 import {ReciterPickerSheet} from '../../features/audio';
+import {AyahTimingCalibrator} from '../../features/audio/components/AyahTimingCalibrator';
 import {extractReciterInitial, isReciterAyahSynced} from '../../features/audio/utils/reciterSearch';
+import {CONTEMPLATION_VERSES} from '../../utils';
 
 interface BaseSubPageProps {
   onBack: () => void;
@@ -91,9 +93,21 @@ export const RecitersPage: React.FC<
   onBack,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [calibratorOpen, setCalibratorOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
   const activeReciter = audioRepository.getReciter(activeReciterId);
   const isSynced = isReciterAyahSynced(activeReciter);
   const counts = reciterCatalog.getCounts();
+  const calibratedCount =
+    useLiveQuery(
+      () => db.ayahTimings.where('reciterId').equals(activeReciterId).count(),
+      [activeReciterId]
+    ) ?? 0;
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2800);
+  };
 
   return (
     <div className="max-w-3xl mx-auto px-5 md:px-10 pb-bottom-stack space-y-8">
@@ -117,8 +131,12 @@ export const RecitersPage: React.FC<
               <p className="text-sm font-medium text-ink truncate">{activeReciter.nameAr}</p>
               <p className="text-xs text-ink-muted mt-0.5 truncate">
                 {activeReciter.styleAr} · {activeReciter.riwayahLabelAr ?? 'حفص عن عاصم'} ·{' '}
-                <span className={isSynced ? 'text-accent font-medium' : ''}>
-                  {isSynced ? 'متزامن بالآية' : 'تلاوة سورة كاملة'}
+                <span className={isSynced || calibratedCount > 0 ? 'text-accent font-medium' : ''}>
+                  {isSynced
+                    ? 'متزامن بالآية'
+                    : calibratedCount > 0
+                      ? `معاير محلياً (${calibratedCount} سورة)`
+                      : 'متاح للمعايرة / سورة كاملة'}
                 </span>
               </p>
             </div>
@@ -128,6 +146,25 @@ export const RecitersPage: React.FC<
             <ChevronLeft size={15} strokeWidth={1.6} />
           </span>
         </button>
+
+        {!isSynced && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hairline bg-sheet px-4 py-3.5">
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-xs font-medium text-ink">معايرة تزامن الآيات (اختيارية)</p>
+              <p className="text-[11px] text-ink-muted leading-relaxed">
+                لا تتوفّر توقيتات رسمية منشورة لهذا القارئ؛ يمكنك معايرة أي سورة بمسافة لوحة المفاتيح أو استيراد ملف JSON وحفظها دائماً على جهازك.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCalibratorOpen(true)}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--midad-accent)]/50 bg-accent-soft px-4 text-xs font-medium text-accent hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+            >
+              <SlidersHorizontal size={13} strokeWidth={1.5} />
+              <span>معايرة تزامن الآيات</span>
+            </button>
+          </div>
+        )}
 
         <div className="divide-y divide-[var(--midad-hairline)] bg-sheet border border-hairline rounded-lg px-5">
           <div className="py-4 flex items-center justify-between gap-4">
@@ -195,6 +232,25 @@ export const RecitersPage: React.FC<
         onSelect={(reciterId) => onSetReciterId(reciterId)}
         onClose={() => setPickerOpen(false)}
       />
+
+      {!isSynced && (
+        <AyahTimingCalibrator
+          open={calibratorOpen}
+          reciter={activeReciter}
+          onClose={() => setCalibratorOpen(false)}
+          onSaved={() => showToast('حُفظت معايرة تزامن الآيات على جهازك بنجاح')}
+          onToast={showToast}
+        />
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-layer-modal rounded-full border border-[var(--midad-accent)]/50 bg-sheet px-5 py-2.5 text-xs text-accent shadow-lg"
+        >
+          {toast}
+        </div>
+      )}
     </div>
   );
 };
@@ -302,20 +358,212 @@ export const NotesPage: React.FC<
   );
 };
 
+const HOW_TO_SHARE_STEPS = [
+  {
+    Icon: BookOpen,
+    step: '١',
+    title: 'افتح المصحف',
+    desc: 'انتقل إلى السورة أو الصفحة التي تقرؤها حالياً.',
+  },
+  {
+    Icon: Hand,
+    step: '٢',
+    title: 'اضغط على الآية',
+    desc: 'ستظهر لك أزرار الآية الهادئة أسفل الشاشة مباشرةً.',
+  },
+  {
+    Icon: Copy,
+    step: '٣',
+    title: 'اختر «نسخ / كارت»',
+    desc: 'افتح استوديو التصميم للآية المختارة بضغطة واحدة.',
+  },
+  {
+    Icon: Share2,
+    step: '٤',
+    title: 'خصّص الصورة وشاركها',
+    desc: 'اختر القالب والمقاس، ثم احفظ PNG أو شارك أو انسخ النص مع المرجع.',
+  },
+];
+
 export const SharePage: React.FC<
   BaseSubPageProps & {
     activeTafsirId: string;
     useArabicIndic: boolean;
+    shareTarget?: {surah: number; ayah: number} | null;
+    lastRead?: {surahNumber: number; ayahNumber: number; pageNumber: number; surahNameAr: string};
+    onOpenReader?: (pageNumber: number) => void;
+    onSelectExample?: (surah: number, ayah: number) => void;
+    onClearShareTarget?: () => void;
   }
-> = ({activeTafsirId, useArabicIndic, onBack}) => (
-  <div className="max-w-5xl mx-auto px-5 md:px-10 pb-bottom-stack space-y-6">
-    <SubPageHeader
-      title="كارت مشاركة آية"
-      subtitle="صمّم بطاقة قرآنية هادئة عالية الدقة للمشاركة أو الحفظ"
-      onBack={onBack}
-    />
-    <div className="pt-2">
-      <ShareCardStudio activeTafsirId={activeTafsirId} useArabicIndic={useArabicIndic} />
+> = ({
+  activeTafsirId,
+  useArabicIndic,
+  shareTarget,
+  lastRead,
+  onOpenReader,
+  onSelectExample,
+  onClearShareTarget,
+  onBack,
+}) => {
+  const [loadedAyahs, setLoadedAyahs] = useState<AyahRecord[] | null>(null);
+  const [loadingAyah, setLoadingAyah] = useState(false);
+
+  useEffect(() => {
+    if (!shareTarget) {
+      setLoadedAyahs(null);
+      return;
+    }
+    let active = true;
+    setLoadingAyah(true);
+    const key = `${shareTarget.surah}:${shareTarget.ayah}`;
+    void quranRepository.getAyahByKey(key).then((rec) => {
+      if (!active) return;
+      if (rec) {
+        setLoadedAyahs([rec]);
+      } else {
+        // Fallback smoothly from bundled contemplation presets when DB hasn't cached this ayah yet
+        const preset = CONTEMPLATION_VERSES.find((v) => v.ayahKey === key);
+        if (preset) {
+          setLoadedAyahs([
+            {
+              id: `uthmani-hafs:${preset.ayahKey}`,
+              editionId: 'uthmani-hafs',
+              ayahKey: preset.ayahKey,
+              surahNumber: shareTarget.surah,
+              ayahNumber: shareTarget.ayah,
+              globalAyahNumber: 0,
+              textUthmani: preset.textUthmani,
+              textNormalized: preset.textUthmani,
+              pageNumber: 1,
+              juzNumber: 1,
+              hizbNumber: 1,
+              rubElHizbNumber: 1,
+              manzilNumber: 1,
+              rukuNumber: 1,
+              sajdah: null,
+              source: 'seed-kfgqpc',
+              checksumSha256: '',
+              cachedAt: Date.now(),
+            },
+          ]);
+        } else {
+          setLoadedAyahs([]);
+        }
+      }
+      setLoadingAyah(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [shareTarget]);
+
+  const showGuide = !shareTarget;
+
+  return (
+    <div className="max-w-4xl mx-auto px-5 md:px-10 pb-bottom-stack space-y-6">
+      <SubPageHeader
+        title="كارت مشاركة آية"
+        subtitle={
+          showGuide
+            ? 'طريقة مشاركة أي آية كصورة أو نص'
+            : 'صمّم بطاقة قرآنية هادئة عالية الدقة للمشاركة أو الحفظ'
+        }
+        onBack={onBack}
+      />
+
+      {showGuide ? (
+        <section
+          aria-label="طريقة مشاركة أي آية"
+          className="pt-2 space-y-7 max-w-2xl mx-auto"
+        >
+          <div className="rounded-2xl border border-hairline bg-sheet p-6 sm:p-7 space-y-6">
+            <div className="space-y-1.5 text-center sm:text-right">
+              <h2 className="font-editorial text-xl sm:text-2xl font-medium text-ink">
+                طريقة مشاركة أي آية كصورة أو نص
+              </h2>
+              <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+                لأفضل تجربة، اختر الآية مباشرةً من داخل المصحف لتُفتح في استوديو البطاقات بدقتها الكاملة.
+              </p>
+            </div>
+
+            <ol className="relative space-y-4">
+              {HOW_TO_SHARE_STEPS.map(({Icon, step, title, desc}) => (
+                <li
+                  key={step}
+                  className="flex items-start gap-4 rounded-xl border border-hairline bg-canvas/70 p-4"
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--midad-accent)]/45 bg-accent-soft text-accent">
+                    <Icon size={18} strokeWidth={1.45} />
+                  </span>
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-sm font-medium text-ink">
+                      <span className="text-accent ml-1.5">{step}.</span>
+                      {title}
+                    </p>
+                    <p className="text-xs text-ink-secondary leading-relaxed">{desc}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+
+            {onOpenReader && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => onOpenReader(lastRead?.pageNumber ?? 1)}
+                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-full bg-[var(--midad-accent)] px-8 text-sm font-medium text-[var(--midad-on-accent)] hover:opacity-90 transition-opacity cursor-pointer"
+                >
+                  <BookOpen size={16} strokeWidth={1.6} />
+                  <span>افتح المصحف الآن</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 3 Calm Quick-Example Hairline Pills */}
+          <div className="space-y-3 text-center">
+            <p className="text-xs text-ink-muted">أو جرّب تصميم بطاقة مباشرة من هذه الأمثلة:</p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onSelectExample?.(2, 255)}
+                className="min-h-[44px] rounded-full border border-hairline-strong bg-sheet px-5 text-xs font-medium text-ink hover:border-[var(--midad-accent)] hover:text-accent transition-colors cursor-pointer"
+              >
+                آية الكرسي
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectExample?.(112, 1)}
+                className="min-h-[44px] rounded-full border border-hairline-strong bg-sheet px-5 text-xs font-medium text-ink hover:border-[var(--midad-accent)] hover:text-accent transition-colors cursor-pointer"
+              >
+                سورة الإخلاص
+              </button>
+              {lastRead && (
+                <button
+                  type="button"
+                  onClick={() => onSelectExample?.(lastRead.surahNumber, lastRead.ayahNumber)}
+                  className="min-h-[44px] rounded-full border border-[var(--midad-accent)]/50 bg-accent-soft px-5 text-xs font-medium text-accent hover:opacity-90 transition-opacity cursor-pointer"
+                >
+                  آخر آية قرأتها
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : loadingAyah ? (
+        <div className="rounded-xl border border-hairline bg-sheet p-12 text-center text-xs text-ink-muted">
+          جارٍ تجهيز الآية في استوديو البطاقات...
+        </div>
+      ) : (
+        <div className="pt-2">
+          <ShareCardStudio
+            preloadedAyahs={loadedAyahs && loadedAyahs.length > 0 ? loadedAyahs : undefined}
+            activeTafsirId={activeTafsirId}
+            useArabicIndic={useArabicIndic}
+            onOpenGuide={onClearShareTarget}
+          />
+        </div>
+      )}
     </div>
-  </div>
-);
+  );
+};

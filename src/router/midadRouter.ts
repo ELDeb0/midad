@@ -4,15 +4,18 @@ import type {AppView} from '../types';
 
 export type IndexTabId = 'surahs' | 'juz' | 'bookmarks' | 'search';
 export type SettingsSectionId = 'appearance' | 'storage' | 'sources' | 'guide' | 'all';
+export type AccountTabId = 'signin' | 'signup' | 'reset';
 
 export interface ParsedRoute {
   view: AppView;
   page?: number;
   surah?: number;
   ayah?: number;
+  adhkarCategoryId?: string;
   indexTab?: IndexTabId;
   searchQuery?: string;
   settingsSection?: SettingsSectionId;
+  authTab?: AccountTabId;
 }
 
 const INDEX_TABS: ReadonlySet<string> = new Set(['surahs', 'juz', 'bookmarks', 'search']);
@@ -87,12 +90,42 @@ export function parseRoute(pathname: string, search = ''): ParsedRoute {
     };
   }
 
+  const adhkarCatMatch = cleanPath.match(/^\/adhkar\/([a-z0-9-]+)$/);
+  if (adhkarCatMatch) {
+    const rawCat = adhkarCatMatch[1];
+    return {
+      view: 'adhkar',
+      adhkarCategoryId: rawCat === 'after-prayer' ? 'post-prayer' : rawCat,
+    };
+  }
+  if (cleanPath === '/adhkar') return {view: 'adhkar'};
+  if (cleanPath === '/prayer') return {view: 'prayer'};
+  if (cleanPath === '/downloads') return {view: 'downloads'};
   if (cleanPath === '/more') return {view: 'more'};
   if (cleanPath === '/khatma') return {view: 'khatma'};
   if (cleanPath === '/hifz') return {view: 'hifz'};
   if (cleanPath === '/reciters') return {view: 'reciters'};
   if (cleanPath === '/notes') return {view: 'notes'};
-  if (cleanPath === '/share') return {view: 'share'};
+  if (cleanPath === '/share') {
+    const s = Number(params.get('surah'));
+    const a = Number(params.get('ayah'));
+    if (Number.isInteger(s) && s >= 1 && s <= 114 && Number.isInteger(a) && a >= 1) {
+      return {view: 'share', surah: s, ayah: a};
+    }
+    return {view: 'share'};
+  }
+  if (cleanPath === '/account') {
+    const rawTab = (params.get('tab') ?? '').toLowerCase();
+    const authTab: AccountTabId | undefined =
+      rawTab === 'signup'
+        ? 'signup'
+        : rawTab === 'reset'
+        ? 'reset'
+        : rawTab === 'login' || rawTab === 'signin'
+        ? 'signin'
+        : undefined;
+    return authTab ? {view: 'account', authTab} : {view: 'account'};
+  }
 
   if (cleanPath === '/settings') {
     const rawSec = params.get('section') ?? '';
@@ -131,6 +164,12 @@ export function buildRoutePath(route: ParsedRoute): string {
       const qs = params.toString();
       return qs ? `/index?${qs}` : '/index';
     }
+    case 'adhkar':
+      return route.adhkarCategoryId ? `/adhkar/${route.adhkarCategoryId}` : '/adhkar';
+    case 'prayer':
+      return '/prayer';
+    case 'downloads':
+      return '/downloads';
     case 'more':
       return '/more';
     case 'khatma':
@@ -142,7 +181,15 @@ export function buildRoutePath(route: ParsedRoute): string {
     case 'notes':
       return '/notes';
     case 'share':
+      if (route.surah && route.ayah) {
+        return `/share?surah=${route.surah}&ayah=${route.ayah}`;
+      }
       return '/share';
+    case 'account':
+      if (route.authTab && route.authTab !== 'signin') {
+        return `/account?tab=${route.authTab}`;
+      }
+      return '/account';
     case 'settings':
       if (route.settingsSection && route.settingsSection !== 'all') {
         return `/settings?section=${route.settingsSection}`;
@@ -155,12 +202,12 @@ export function buildRoutePath(route: ParsedRoute): string {
 }
 
 /**
- * Maps any sub-view to its parent top-level nav highlight (ONLY 4 destinations).
+ * Maps any sub-view to its parent top-level nav highlight (5 calm balanced destinations).
  */
 export function getTopLevelNavDestination(
   view: AppView
-): 'home' | 'reader' | 'index' | 'more' {
-  if (view === 'home' || view === 'reader' || view === 'index') {
+): 'home' | 'reader' | 'adhkar' | 'prayer' | 'more' {
+  if (view === 'home' || view === 'reader' || view === 'adhkar' || view === 'prayer') {
     return view;
   }
   return 'more';
@@ -177,6 +224,12 @@ export function getViewTitleAr(view: AppView, settingsSection?: SettingsSectionI
       return 'المصحف';
     case 'index':
       return 'الفهرس';
+    case 'adhkar':
+      return 'الأذكار والأدعية';
+    case 'prayer':
+      return 'مواقيت الصلاة والمتابعة';
+    case 'downloads':
+      return 'مركز التحميلات والأوفلاين';
     case 'more':
       return 'المزيد';
     case 'khatma':
@@ -189,6 +242,8 @@ export function getViewTitleAr(view: AppView, settingsSection?: SettingsSectionI
       return 'تأمّلاتي وملاحظاتي';
     case 'share':
       return 'كارت مشاركة آية';
+    case 'account':
+      return 'الحساب والمزامنة السحابية';
     case 'settings':
       if (settingsSection === 'appearance') return 'الخطوط والمظهر';
       if (settingsSection === 'storage') return 'حالة الأوفلاين والنسخ الاحتياطي';

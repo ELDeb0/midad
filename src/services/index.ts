@@ -3,6 +3,7 @@ export * from './tafsirRepository';
 export * from './reciterCatalog';
 export * from './reciterHealth';
 export * from './audioRepository';
+export * from './ayahTimingService';
 export * from './audioEngine';
 export * from './readingProgress';
 export * from './networkMonitor';

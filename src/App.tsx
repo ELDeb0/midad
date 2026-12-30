@@ -1,7 +1,12 @@
-import {Suspense, lazy, useCallback, useEffect, useState} from 'react';
+import {Suspense, lazy, useCallback, useEffect, useRef, useState} from 'react';
 import {MotionConfig} from 'framer-motion';
 import {ensureSeedDatabase} from './db/seed';
 import {audioEngine, audioRepository, quranRepository, reciterCatalog} from './services';
+import {getOrFetchPrayerMonth, loadPrayerSettings} from './services/prayerService';
+import {
+  loadPrayerNotificationSettings,
+  reconcileDuePrayerNotifications,
+} from './services/prayerNotifications';
 import {useMidadStore} from './store/useMidadStore';
 import {useNetworkStatus} from './hooks/useNetworkStatus';
 import {useDocumentMeta} from './hooks/useDocumentMeta';
@@ -13,6 +18,7 @@ import {
   parseRoute,
 } from './router/midadRouter';
 import {BottomChromeStack} from './components/layout/BottomChromeStack';
+import {AccountHeaderCta} from './components/layout/AccountHeaderCta';
 import {DesktopRail} from './components/layout/DesktopRail';
 import {MobileHeader} from './components/layout/MobileHeader';
 import {MobileTabBar} from './components/layout/MobileTabBar';
@@ -24,6 +30,7 @@ import {MiniAudioDock, ReciterPickerSheet} from './features/audio';
 import {HydrationProgressPill} from './components/pwa/HydrationProgressPill';
 import {ServiceWorkerUpdateBanner} from './components/pwa/ServiceWorkerUpdateBanner';
 import {MidadErrorBoundary} from './components/common/MidadErrorBoundary';
+import {AuthProvider, MergeDataModal, useAuth} from './features/account';
 
 // Code-split heavy & secondary views so initial load stays crisp on 3G / budget phones
 const IndexSanctuary = lazy(() =>
@@ -55,6 +62,26 @@ const ListeningSanctuarySheet = lazy(() =>
     default: m.ListeningSanctuarySheet,
   }))
 );
+const AccountPage = lazy(() =>
+  import('./features/account/AccountPage').then((m) => ({
+    default: m.AccountPage,
+  }))
+);
+const AdhkarPage = lazy(() =>
+  import('./features/adhkar/AdhkarPage').then((m) => ({
+    default: m.AdhkarPage,
+  }))
+);
+const PrayerPage = lazy(() =>
+  import('./features/prayer/PrayerPage').then((m) => ({
+    default: m.PrayerPage,
+  }))
+);
+const DownloadsVaultPage = lazy(() =>
+  import('./features/downloads/DownloadsVaultPage').then((m) => ({
+    default: m.DownloadsVaultPage,
+  }))
+);
 
 function ParchmentViewSkeleton() {
   return (
@@ -70,11 +97,20 @@ function ParchmentViewSkeleton() {
   );
 }
 
-export default function App() {
+function MidadAppShell() {
+  const {
+    pendingMergeDecision,
+    syncing: authSyncing,
+    resolveMergeDecision,
+    dismissMergeDecision,
+  } = useAuth();
   const {
     activeView,
     indexTab,
     settingsSection,
+    adhkarCategoryId,
+    authTab,
+    shareTarget,
     railExpanded,
     focusMode,
     currentPage,
@@ -144,7 +180,16 @@ export default function App() {
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
   const [directReciterPickerOpen, setDirectReciterPickerOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const desktopHeaderRef = useRef<HTMLDivElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const isFocusActive = activeView === 'reader' && focusMode;
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3600);
+  }, []);
 
   const selectedParts = selectedAyahKey ? selectedAyahKey.split(':') : [];
   useDocumentMeta({
@@ -163,6 +208,69 @@ export default function App() {
     mq.addEventListener('change', sync);
     return () => mq.removeEventListener('change', sync);
   }, []);
+
+  // Keep --header-h accurate on desktop (>= 768px) via ResizeObserver
+  useEffect(() => {
+    const syncDesktopHeaderHeight = () => {
+      if (window.innerWidth < 768) return;
+      if (isFocusActive || !desktopHeaderRef.current) {
+        document.documentElement.style.setProperty('--header-h', '0px');
+        return;
+      }
+      const h = Math.round(desktopHeaderRef.current.getBoundingClientRect().height);
+      document.documentElement.style.setProperty('--header-h', `${h}px`);
+    };
+    syncDesktopHeaderHeight();
+    const el = desktopHeaderRef.current;
+    if (typeof ResizeObserver !== 'undefined' && el) {
+      const ro = new ResizeObserver(syncDesktopHeaderHeight);
+      ro.observe(el);
+      window.addEventListener('resize', syncDesktopHeaderHeight);
+      return () => {
+        ro.disconnect();
+        window.removeEventListener('resize', syncDesktopHeaderHeight);
+      };
+    }
+    window.addEventListener('resize', syncDesktopHeaderHeight);
+    return () => window.removeEventListener('resize', syncDesktopHeaderHeight);
+  }, [isFocusActive]);
+
+  // Opt-in prayer notification reconciler (NEVER requests permission on load!)
+  useEffect(() => {
+    let active = true;
+    const checkDue = async () => {
+      if (!active) return;
+      const notifPrefs = loadPrayerNotificationSettings();
+      if (!notifPrefs.enabled) return;
+      const prayerSettings = loadPrayerSettings();
+      if (!prayerSettings.location) return;
+      const now = new Date();
+      const {record} = await getOrFetchPrayerMonth(
+        prayerSettings.location,
+        now.getFullYear(),
+        now.getMonth() + 1,
+        prayerSettings.methodId,
+        prayerSettings.asrSchool,
+        false
+      );
+      if (!active || !record?.days?.length) return;
+      await reconcileDuePrayerNotifications(record.days, showToast);
+    };
+
+    void checkDue();
+    const timer = window.setInterval(() => void checkDue(), 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void checkDue();
+    };
+    window.addEventListener('focus', onVis);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVis);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [showToast]);
 
   // Hydrate DB seed, settings, and last audio position (strictly NO auto-play!)
   useEffect(() => {
@@ -320,11 +428,13 @@ export default function App() {
     }
   };
 
-  const handleSelectTopDest = (dest: 'home' | 'reader' | 'index' | 'more') => {
+  const handleSelectTopDest = (dest: 'home' | 'reader' | 'adhkar' | 'prayer' | 'more') => {
     if (dest === 'reader') {
       navigate({view: 'reader', page: currentPage || lastRead.pageNumber});
-    } else if (dest === 'index') {
-      navigate({view: 'index', indexTab});
+    } else if (dest === 'adhkar') {
+      navigate({view: 'adhkar'});
+    } else if (dest === 'prayer') {
+      navigate({view: 'prayer'});
     } else {
       navigate({view: dest});
     }
@@ -338,12 +448,15 @@ export default function App() {
   const parentDest = getTopLevelNavDestination(activeView);
   const currentTitle = getViewTitleAr(activeView, settingsSection);
   const isSubPage =
+    activeView === 'index' ||
     activeView === 'khatma' ||
     activeView === 'hifz' ||
     activeView === 'reciters' ||
+    activeView === 'downloads' ||
     activeView === 'notes' ||
     activeView === 'share' ||
-    activeView === 'settings';
+    activeView === 'settings' ||
+    activeView === 'account';
 
   const isMobileStudySheetBlocking = activeView === 'reader' && inspectorOpen && isBelowLg;
   const hideBottomDockForModal = isFocusActive || audioSanctuaryOpen || isMobileStudySheetBlocking;
@@ -370,33 +483,46 @@ export default function App() {
         <MobileHeader
           onGoHome={() => navigate({view: 'home'})}
           onPlayContext={handlePlayContext}
+          onOpenAccount={(tab) => navigate({view: 'account', authTab: tab})}
           isPlaying={audio.isPlaying}
           hiddenForFocus={isFocusActive}
         />
 
         {/* Main workspace */}
         <div className="flex-1 min-w-0 flex flex-col">
-          {/* Optional ultra-quiet desktop breadcrumb bar on secondary top-level screens */}
-          {!isFocusActive &&
-            activeView !== 'reader' &&
-            activeView !== 'home' &&
-            activeView !== 'notFound' &&
-            !isSubPage && (
-              <div className="hidden md:flex items-center gap-2 px-10 h-11 border-b border-hairline text-xs text-ink-muted">
-                <span className="text-ink font-medium">{currentTitle}</span>
+          {/* Quiet desktop top header bar (breadcrumb + account CTA, hidden in Focus Mode) */}
+          {!isFocusActive && (
+            <div
+              ref={desktopHeaderRef}
+              className="hidden md:flex items-center justify-between gap-4 px-8 lg:px-10 h-11 border-b border-hairline text-xs text-ink-muted shrink-0"
+              style={{backgroundColor: 'var(--midad-surface-bar)'}}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {isSubPage ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleBackToMore}
+                      className="hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {parentDest === 'more' ? 'المزيد' : getViewTitleAr(parentDest)}
+                    </button>
+                    <span aria-hidden="true" className="opacity-50">/</span>
+                    <span className="text-ink font-medium truncate">{currentTitle}</span>
+                  </>
+                ) : activeView !== 'reader' && activeView !== 'home' && activeView !== 'notFound' ? (
+                  <span className="text-ink font-medium truncate">{currentTitle}</span>
+                ) : (
+                  <span className="text-ink-muted truncate">
+                    {activeView === 'reader' ? 'المصحف الشريف' : 'مِداد — المصحف الرقمي الهادئ'}
+                  </span>
+                )}
               </div>
-            )}
-          {!isFocusActive && isSubPage && (
-            <div className="hidden md:flex items-center gap-2 px-10 h-11 border-b border-hairline text-xs text-ink-muted">
-              <button
-                type="button"
-                onClick={handleBackToMore}
-                className="hover:text-ink transition-colors cursor-pointer"
-              >
-                {parentDest === 'more' ? 'المزيد' : getViewTitleAr(parentDest)}
-              </button>
-              <span aria-hidden="true" className="opacity-50">/</span>
-              <span className="text-ink font-medium">{currentTitle}</span>
+              <div className="shrink-0">
+                <AccountHeaderCta
+                  onOpenAccount={(tab) => navigate({view: 'account', authTab: tab})}
+                />
+              </div>
             </div>
           )}
 
@@ -429,6 +555,12 @@ export default function App() {
                   onContinueListening={(ayahKey) => void audioEngine.playAyah(ayahKey)}
                   onOpenSurah={(page, ayahKey) => goToPage(page, ayahKey ?? null, false)}
                   onOpenIndex={() => navigate({view: 'index', indexTab: 'surahs'})}
+                  onOpenAdhkar={(categoryId) =>
+                    navigate(categoryId ? {view: 'adhkar', adhkarCategoryId: categoryId} : {view: 'adhkar'})
+                  }
+                  onOpenPrayer={() => navigate({view: 'prayer'})}
+                  onOpenKhatma={() => navigate({view: 'khatma'})}
+                  onOpenDownloads={() => navigate({view: 'downloads'})}
                 />
               )}
 
@@ -562,6 +694,11 @@ export default function App() {
                   <SharePage
                     activeTafsirId={settings.activeTafsirId}
                     useArabicIndic={settings.typography.useArabicIndicNumerals}
+                    shareTarget={shareTarget}
+                    lastRead={lastRead}
+                    onOpenReader={(pg) => navigate({view: 'reader', page: pg})}
+                    onSelectExample={(surah, ayah) => navigate({view: 'share', surah, ayah})}
+                    onClearShareTarget={() => navigate({view: 'share'})}
                     onBack={handleBackToMore}
                   />
                 </Suspense>
@@ -582,6 +719,51 @@ export default function App() {
                     onUpdateTypography={updateTypography}
                     onReloadSettings={() => void hydrateSettings()}
                     onOpenReader={() => navigate({view: 'reader', page: lastRead.pageNumber})}
+                    onOpenAccount={() => navigate({view: 'account'})}
+                    onToast={showToast}
+                  />
+                </Suspense>
+              )}
+
+              {activeView === 'adhkar' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <AdhkarPage
+                    initialCategoryId={(adhkarCategoryId as import('./types').AdhkarCategoryId | null) ?? null}
+                    onSelectCategory={(categoryId) =>
+                      navigate(categoryId ? {view: 'adhkar', adhkarCategoryId: categoryId} : {view: 'adhkar'})
+                    }
+                  />
+                </Suspense>
+              )}
+
+              {activeView === 'prayer' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <PrayerPage
+                    onOpenSurah={(surahNumber) => {
+                      const pageMap: Record<number, number> = {18: 293, 67: 562};
+                      goToPage(pageMap[surahNumber] ?? 1, `${surahNumber}:1`, false);
+                    }}
+                    onOpenPostPrayerAdhkar={() =>
+                      navigate({view: 'adhkar', adhkarCategoryId: 'post-prayer'})
+                    }
+                    onToast={showToast}
+                  />
+                </Suspense>
+              )}
+
+              {activeView === 'downloads' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <DownloadsVaultPage />
+                </Suspense>
+              )}
+
+              {activeView === 'account' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <AccountPage
+                    useArabicIndic={settings.typography.useArabicIndicNumerals}
+                    initialTab={authTab}
+                    onBack={handleBackToMore}
+                    onSettingsSynced={() => void hydrateSettings()}
                   />
                 </Suspense>
               )}
@@ -711,7 +893,40 @@ export default function App() {
           }}
           onClose={() => setDirectReciterPickerOpen(false)}
         />
+
+        {pendingMergeDecision && (
+          <MergeDataModal
+            open={true}
+            localSummary={pendingMergeDecision.localSummary}
+            cloudCount={pendingMergeDecision.cloudCount}
+            useArabicIndic={settings.typography.useArabicIndicNumerals}
+            busy={authSyncing}
+            onChoose={(mode) => {
+              void resolveMergeDecision(mode).then((res) => {
+                if (res.ok) void hydrateSettings();
+              });
+            }}
+            onClose={dismissMergeDecision}
+          />
+        )}
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-layer-modal max-w-[92vw] rounded-full border border-[var(--midad-accent)]/50 bg-sheet px-5 py-2.5 text-center text-xs text-accent shadow-[0_8px_24px_rgba(0,0,0,0.35)]"
+          >
+            {toastMessage}
+          </div>
+        )}
       </div>
     </MotionConfig>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <MidadAppShell />
+    </AuthProvider>
   );
 }

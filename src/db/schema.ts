@@ -1,16 +1,22 @@
 import Dexie, {type Table} from 'dexie';
 import type {
+  AdhkarProgressRecord,
   AsbabAlNuzulRecord,
   AudioCacheManifestRecord,
   AyahRecord,
+  AyahTimingRecord,
   BookmarkRecord,
+  DailyWirdRecord,
   HifzSrsRecord,
   IrabEntryRecord,
   KhatmaPlanRecord,
   MushafPageRecord,
   NoteRecord,
+  OfflineManifestRecord,
   PersistedAudioResumeEntry,
   PersistedSettingEntry,
+  PrayerLogRecord,
+  PrayerMonthCacheRecord,
   QuranEdition,
   ReciterCatalogCacheEntry,
   ReciterUserPrefsEntry,
@@ -27,7 +33,7 @@ export interface AppMetaRecord {
 }
 
 export const MIDAD_DB_NAME = 'midad_sanctuary_db';
-export const MIDAD_DB_VERSION = 5;
+export const MIDAD_DB_VERSION = 7;
 
 /**
  * Offline-first IndexedDB schema for Midad.
@@ -54,6 +60,12 @@ export class MidadDatabase extends Dexie {
   reciterPrefs!: Table<ReciterUserPrefsEntry, string>;
   appMeta!: Table<AppMetaRecord, string>;
   settings!: Table<PersistedSettingEntry, string>;
+  adhkarProgress!: Table<AdhkarProgressRecord, string>;
+  dailyWird!: Table<DailyWirdRecord, string>;
+  prayerCache!: Table<PrayerMonthCacheRecord, string>;
+  prayerLog!: Table<PrayerLogRecord, string>;
+  offlineManifest!: Table<OfflineManifestRecord, string>;
+  ayahTimings!: Table<AyahTimingRecord, string>;
 
   constructor(dbName: string = MIDAD_DB_NAME) {
     super(dbName);
@@ -93,8 +105,20 @@ export class MidadDatabase extends Dexie {
       reciterPrefs: 'id, updatedAt',
     });
 
-    this.version(MIDAD_DB_VERSION).stores({
+    this.version(5).stores({
       appMeta: 'key, updatedAt',
+    });
+
+    this.version(6).stores({
+      adhkarProgress: 'id, dateKey, categoryId, completed, updatedAt',
+      dailyWird: 'id, updatedAt',
+      prayerCache: 'id, locationId, year, month, fetchedAt',
+      prayerLog: 'id, dateKey, updatedAt',
+      offlineManifest: 'id, category, status, updatedAt',
+    });
+
+    this.version(MIDAD_DB_VERSION).stores({
+      ayahTimings: 'id, reciterId, surahNumber, source, updatedAt',
     });
   }
 }

@@ -1,4 +1,5 @@
 import {audioRepository} from './audioRepository';
+import {ayahTimingService, findAyahAtTimeMs, findSegmentByAyah} from './ayahTimingService';
 import {reciterCatalog} from './reciterCatalog';
 import {reciterHealth} from './reciterHealth';
 import {generateMediaSessionArtwork} from './mediaArtwork';
@@ -18,11 +19,13 @@ import {
 import type {
   AudioBitrate,
   AudioPlayerState,
+  AyahTimingSegment,
   HifzLoopConfig,
   HifzSessionSnapshot,
   PersistedAudioResume,
   PersistedAudioResumeEntry,
   PlaybackCoordinates,
+  PlaybackEngineMode,
   RepeatMode,
 } from '../types';
 import {formatCitation, isolateLtr} from '../utils';
@@ -71,6 +74,7 @@ const INITIAL_AUDIO_STATE: AudioPlayerState = {
   sleepTimerRemainingAyahs: null,
   isFadingOut: false,
   hifz: {...IDLE_HIFZ},
+  engineMode: 'ayah-files',
   errorMessage: null,
 };
 
@@ -152,6 +156,87 @@ class MidadAudioEngine {
   private previewTimer: ReturnType<typeof setTimeout> | null = null;
   private previewingReciterId: string | null = null;
   private previewListeners = new Set<(reciterId: string | null) => void>();
+
+  // Segment-synced single-Surah playback state (`surah-timed` mode)
+  private activeEngineMode: PlaybackEngineMode = 'ayah-files';
+  private activeSurahSegments: AyahTimingSegment[] | null = null;
+
+  /**
+   * Reloads local timing metadata for the currently playing reciter & Surah
+   * right after user calibration/import/deletion.
+   */
+  async refreshActiveTiming(reciterId?: string, surahNumber?: number): Promise<void> {
+    const rId = reciterId ?? this.state.reciterId;
+    const sNum = surahNumber ?? this.state.currentSurahNumber;
+    if (!rId || !sNum) return;
+    if (rId !== this.state.reciterId || sNum !== this.state.currentSurahNumber) return;
+
+    const reciter = audioRepository.getReciter(rId);
+    if (reciter.supportsAyahGapless) {
+      this.activeEngineMode = 'ayah-files';
+      this.activeSurahSegments = null;
+      this.updateState({engineMode: 'ayah-files'});
+      return;
+    }
+
+    const timing = await ayahTimingService.getSurahTiming(rId, sNum);
+    if (timing && timing.segments.length > 0) {
+      this.activeEngineMode = 'surah-timed';
+      this.activeSurahSegments = timing.segments;
+      const active = this.getActiveElement();
+      const seg = findAyahAtTimeMs(timing.segments, (active?.currentTime || 0) * 1000);
+      const ayahNum = seg?.ayah ?? 1;
+      const coords = buildPlaybackCoordinates(sNum, ayahNum, true);
+      this.updateState({
+        engineMode: 'surah-timed',
+        currentAyahKey: `${sNum}:${ayahNum}`,
+        playback: coords,
+      });
+    } else {
+      this.activeEngineMode = 'surah-only';
+      this.activeSurahSegments = null;
+      const coords = buildPlaybackCoordinates(sNum, 1, false);
+      this.updateState({
+        engineMode: 'surah-only',
+        playback: coords,
+      });
+    }
+  }
+
+  private syncTimedSegmentAtSec(timeSec: number): void {
+    if (
+      this.activeEngineMode !== 'surah-timed' ||
+      !this.activeSurahSegments ||
+      !this.state.currentSurahNumber
+    ) {
+      return;
+    }
+    const timeMs = timeSec * 1000;
+    const seg = findAyahAtTimeMs(this.activeSurahSegments, timeMs);
+    if (!seg) return;
+
+    const active = this.getActiveElement();
+    // Ayah loop inside a single Surah MP3 when segment timestamps exist
+    if (
+      this.state.repeatMode === 'ayah' &&
+      this.state.currentAyahKey === `${this.state.currentSurahNumber}:${seg.ayah}`
+    ) {
+      if (timeMs >= seg.endMs - 80 && active) {
+        active.currentTime = Math.max(0, seg.startMs / 1000);
+        return;
+      }
+    }
+
+    const nextKey = `${this.state.currentSurahNumber}:${seg.ayah}`;
+    if (nextKey !== this.state.currentAyahKey) {
+      const coords = buildPlaybackCoordinates(this.state.currentSurahNumber, seg.ayah, true);
+      this.updateState({
+        currentAyahKey: nextKey,
+        playback: coords,
+      });
+      this.updateMediaSessionMetadata(this.state.currentSurahNumber, seg.ayah);
+    }
+  }
 
   private clearLoadStallTimer(): void {
     if (this.loadStallTimer !== null) {
@@ -287,7 +372,10 @@ class MidadAudioEngine {
 
     const reciter = reciterCatalog.getById(reciterId);
     const previewSurah =
-      reciter.surahList && reciter.surahList.length > 0 && !reciter.surahList.includes(1)
+      reciter.previewSurahNumber &&
+      (!reciter.surahList || reciter.surahList.includes(reciter.previewSurahNumber))
+        ? reciter.previewSurahNumber
+        : reciter.surahList && reciter.surahList.length > 0 && !reciter.surahList.includes(1)
         ? reciter.surahList[0]
         : 1;
     const track = audioRepository.resolveAyahTrack(previewSurah, 1, reciter.id, reciter.defaultBitrate);
@@ -875,34 +963,93 @@ class MidadAudioEngine {
 
     const reciter = audioRepository.getReciter(this.state.reciterId);
 
-    // Strictly enforce MP3Quran surah_list availability so partial moshafs never hit 404
+    // Strictly enforce MP3Quran / Way2Quran surah_list availability so partial reciters never hit 404
     if (track.isSurahStream && !track.url) {
       this.updateState({
         isVisible: true,
         isPlaying: false,
         isLoading: false,
         currentSurahNumber: surahNumber,
+        engineMode: 'surah-only',
         errorMessage: `هذه السورة غير متوفرة في تسجيل ${reciter.nameAr} (${reciter.surahTotal ?? 0} سورة). اختر سورة أخرى أو قارئاً كاملاً.`,
       });
       return;
     }
+
+    // Resolve explicit 3-mode playback engine: 'ayah-files' | 'surah-timed' | 'surah-only'
+    let engineMode: PlaybackEngineMode = 'ayah-files';
+    let surahSegments: AyahTimingSegment[] | null = null;
+    if (track.isSurahStream) {
+      const timing = await ayahTimingService.getSurahTiming(reciter.id, surahNumber);
+      if (timing && timing.segments.length > 0) {
+        engineMode = 'surah-timed';
+        surahSegments = timing.segments;
+      } else {
+        engineMode = 'surah-only';
+      }
+    }
+    this.activeEngineMode = engineMode;
+    this.activeSurahSegments = surahSegments;
+
+    // If `surah-timed` and same Surah MP3 is already loaded, seek instantaneously without reloading!
+    const currentActiveEl = this.getActiveElement();
+    if (
+      engineMode === 'surah-timed' &&
+      surahSegments &&
+      currentActiveEl &&
+      currentActiveEl.dataset.cacheKey === track.cacheKey &&
+      currentActiveEl.src
+    ) {
+      const targetSeg = findSegmentByAyah(surahSegments, ayahNumber);
+      const seekSec = targetSeg ? targetSeg.startMs / 1000 : startAtSec;
+      currentActiveEl.currentTime = Math.max(0, seekSec);
+      const coords = buildPlaybackCoordinates(surahNumber, ayahNumber, true);
+      this.updateState({
+        isVisible: true,
+        isLoading: false,
+        isPlaying: true,
+        engineMode: 'surah-timed',
+        currentAyahKey: `${surahNumber}:${ayahNumber}`,
+        currentSurahNumber: surahNumber,
+        playback: coords,
+        currentTimeSec: seekSec,
+        errorMessage: null,
+      });
+      try {
+        await currentActiveEl.play();
+      } catch {
+        // Ignore autoplay restrictions
+      }
+      this.updateMediaSessionMetadata(surahNumber, ayahNumber);
+      this.persistResumeNow();
+      return;
+    }
+
+    const effectiveStartSec =
+      engineMode === 'surah-timed' && surahSegments && startAtSec <= 0
+        ? (findSegmentByAyah(surahSegments, ayahNumber)?.startMs ?? 0) / 1000
+        : startAtSec;
 
     // Check if next track was already preloaded onto standby buffer (gapless swap!)
     const standby = this.getStandbyElement();
     const preloaded = this.preloadedSources.get(track.cacheKey);
     const canGaplessSwap =
       !track.isSurahStream &&
-      Boolean(standby && preloaded && standby.dataset.cacheKey === track.cacheKey && startAtSec <= 0);
+      Boolean(
+        standby && preloaded && standby.dataset.cacheKey === track.cacheKey && effectiveStartSec <= 0
+      );
 
     if (canGaplessSwap && standby) {
       this.activeIdx = this.activeIdx === 0 ? 1 : 0;
     }
 
     const activeEl = this.getActiveElement()!;
+    const effectiveAyah =
+      engineMode === 'surah-only' ? 1 : ayahNumber;
     const coords = buildPlaybackCoordinates(
       surahNumber,
-      track.isSurahStream ? 1 : ayahNumber,
-      reciter.supportsAyahGapless && !track.isSurahStream
+      effectiveAyah,
+      engineMode !== 'surah-only'
     );
 
     const loadToken = ++this.activeLoadToken;
@@ -910,19 +1057,21 @@ class MidadAudioEngine {
     this.activeMirrorQueue = [...(track.alternateUrls ?? [])];
     this.activeMirrorCacheKey = track.cacheKey;
     this.activeMirrorReciterId = reciter.id;
-    this.activeMirrorStartSec = startAtSec;
+    this.activeMirrorStartSec = effectiveStartSec;
     this.activeMirrorIsBlob = false;
 
     this.updateState({
       isVisible: true,
       isLoading: !canGaplessSwap,
-      currentAyahKey: track.isSurahStream ? `${surahNumber}:1` : ayahKey,
+      engineMode,
+      currentAyahKey: `${surahNumber}:${effectiveAyah}`,
       currentSurahNumber: surahNumber,
       playback: coords,
-      currentTimeSec: startAtSec,
+      currentTimeSec: effectiveStartSec,
       durationSec: canGaplessSwap && Number.isFinite(activeEl.duration) ? activeEl.duration : 0,
       errorMessage: null,
     });
+    startAtSec = effectiveStartSec;
     void reciterCatalog.recordRecent(reciter.id);
 
     this.updateMediaSessionMetadata(surahNumber, ayahNumber);
@@ -985,6 +1134,19 @@ class MidadAudioEngine {
   }
 
   async nextAyah(): Promise<void> {
+    if (
+      this.activeEngineMode === 'surah-timed' &&
+      this.activeSurahSegments &&
+      this.state.currentSurahNumber &&
+      this.state.currentAyahKey
+    ) {
+      const curAyah = Number(this.state.currentAyahKey.split(':')[1] || 1);
+      const nextSeg = this.activeSurahSegments.find((s) => s.ayah > curAyah);
+      if (nextSeg) {
+        await this.playAyah(`${this.state.currentSurahNumber}:${nextSeg.ayah}`, []);
+        return;
+      }
+    }
     const reciter = audioRepository.getReciter(this.state.reciterId);
     if (!reciter.supportsAyahGapless && this.state.currentSurahNumber) {
       const nextSurah = this.findAdjacentSurah(reciter, this.state.currentSurahNumber, 1);
@@ -1026,8 +1188,26 @@ class MidadAudioEngine {
 
   async prevAyah(): Promise<void> {
     const active = this.getActiveElement();
-    // If more than 3 seconds in, restart current ayah cleanly (classic audio UX)
-    if (active && active.currentTime > 3) {
+    if (
+      this.activeEngineMode === 'surah-timed' &&
+      this.activeSurahSegments &&
+      this.state.currentSurahNumber &&
+      this.state.currentAyahKey
+    ) {
+      const curAyah = Number(this.state.currentAyahKey.split(':')[1] || 1);
+      const curSeg = findSegmentByAyah(this.activeSurahSegments, curAyah);
+      const curMs = (active?.currentTime ?? 0) * 1000;
+      if (curSeg && curMs - curSeg.startMs > 2800) {
+        this.seek(curSeg.startMs / 1000);
+        return;
+      }
+      const prevSeg = [...this.activeSurahSegments].reverse().find((s) => s.ayah < curAyah);
+      if (prevSeg) {
+        await this.playAyah(`${this.state.currentSurahNumber}:${prevSeg.ayah}`, [], false, 0, false);
+        return;
+      }
+    } else if (active && active.currentTime > 3) {
+      // If more than 3 seconds in, restart current ayah cleanly (classic audio UX)
       this.seek(0);
       return;
     }
@@ -1400,10 +1580,12 @@ class MidadAudioEngine {
   private bindElementEvents(el: HTMLAudioElement, idx: 0 | 1): void {
     el.addEventListener('timeupdate', () => {
       if (idx !== this.activeIdx) return;
+      const curSec = el.currentTime || 0;
       this.updateState({
-        currentTimeSec: el.currentTime || 0,
+        currentTimeSec: curSec,
         durationSec: Number.isFinite(el.duration) ? el.duration : 0,
       });
+      this.syncTimedSegmentAtSec(curSec);
       this.persistResumeDebounced();
     });
     el.addEventListener('loadedmetadata', () => {

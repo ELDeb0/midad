@@ -1,6 +1,6 @@
 export type AudioBitrate = 32 | 40 | 48 | 64 | 128 | 192;
 
-export type AudioProvider = 'everyayah' | 'alquran-cloud' | 'mp3quran' | 'quran-com';
+export type AudioProvider = 'everyayah' | 'alquran-cloud' | 'mp3quran' | 'quran-com' | 'way2quran';
 
 export interface AudioMirror {
   provider: AudioProvider;
@@ -13,12 +13,33 @@ export type ReciterStyleAr = 'مرتل' | 'مجود' | 'معلم';
 
 export type ReciterSyncMode = 'ayah' | 'surah';
 
+export type PlaybackEngineMode = 'ayah-files' | 'surah-timed' | 'surah-only';
+
+export type AyahTimingSource = 'official' | 'calibrated' | 'imported';
+
+export interface AyahTimingSegment {
+  ayah: number;
+  startMs: number;
+  endMs: number;
+}
+
+export interface AyahTimingRecord {
+  id: string; // "{reciterId}:{surahNumber}"
+  reciterId: string;
+  surahNumber: number;
+  segments: AyahTimingSegment[];
+  source: AyahTimingSource;
+  updatedAt: number;
+}
+
 export type ReciterRiwayahKey = 'hafs' | 'warsh' | 'qaloon' | 'al-duri' | 'other';
 
 export interface ReciterProfile {
   id: string;
   nameAr: string;
   nameEn: string;
+  searchAliases?: string[];
+  previewSurahNumber?: number;
   styleAr: ReciterStyleAr;
   riwayah: ReciterRiwayahKey;
   riwayahLabelAr?: string;
@@ -162,5 +183,6 @@ export interface AudioPlayerState {
   sleepTimerRemainingAyahs: number | null;
   isFadingOut: boolean;
   hifz: HifzSessionSnapshot;
+  engineMode?: PlaybackEngineMode;
   errorMessage: string | null;
 }

@@ -378,6 +378,48 @@ function mergeAndDedupeCatalog(
   return result;
 }
 
+/**
+ * Live-verified Surah-level reciters from trusted HTTPS archives beyond MP3Quran v3
+ * (e.g., Way2Quran). Every URL and surahList entry is strictly verified HTTP 200 audio/mpeg.
+ */
+export const VERIFIED_SPECIAL_SURAH_RECITERS: readonly ReciterProfile[] = [
+  {
+    id: 'abdulrahman-mossad',
+    nameAr: 'عبد الرحمن مسعد',
+    nameEn: 'Abdul Rahman Musaad',
+    searchAliases: [
+      'عبدالرحمن مسعد',
+      'عبد الرحمن مسعد',
+      'الشيخ عبد الرحمن مسعد',
+      'الشيخ عبدالرحمن مسعد',
+      'مسعد',
+      'abdulrahman mossad',
+      'abdelrahman mossad',
+      'abdul rahman musaad',
+      'mossad',
+      'musaad',
+    ],
+    previewSurahNumber: 67,
+    styleAr: 'مرتل',
+    riwayah: 'hafs',
+    riwayahLabelAr: 'حفص عن عاصم',
+    provider: 'way2quran',
+    providerPath: 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/',
+    surahServerUrl: 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/',
+    surahList: [11, 15, 17, 25, 32, 49, 67, 73, 78, 87, 88, 93, 94, 95, 100, 101, 107, 112, 113, 114],
+    surahTotal: 20,
+    availableBitrates: [128],
+    defaultBitrate: 128,
+    supportsAyahGapless: false,
+    syncMode: 'surah',
+    baseReciterKey: buildBaseReciterKey('عبد الرحمن مسعد'),
+    school: 'modern',
+    isVerified: true,
+    isCoreTier: true,
+    attributionNote: 'Way2Quran Verified HTTPS Archive (20 سورة كاملة — بث بالسورة)',
+  },
+];
+
 const SNAPSHOT_MP3_PROFILES: ReciterProfile[] = (
   (mp3SnapshotRaw as {moshafs: Mp3QuranSnapshotMoshaf[]}).moshafs ?? []
 )
@@ -386,7 +428,7 @@ const SNAPSHOT_MP3_PROFILES: ReciterProfile[] = (
 
 const INITIAL_CATALOG: ReciterProfile[] = mergeAndDedupeCatalog(
   VERIFIED_AYAH_SYNCED_RECITERS,
-  SNAPSHOT_MP3_PROFILES
+  [...VERIFIED_SPECIAL_SURAH_RECITERS, ...SNAPSHOT_MP3_PROFILES]
 );
 
 type CatalogListener = (reciters: readonly ReciterProfile[]) => void;
@@ -501,7 +543,9 @@ class ReciterCatalogService {
     }
 
     if (cached && Array.isArray(cached.reciters) && cached.reciters.length > INITIAL_CATALOG.length) {
-      this.setCatalog(cached.reciters);
+      const existingIds = new Set(cached.reciters.map((r) => r.id));
+      const missingSpecial = VERIFIED_SPECIAL_SURAH_RECITERS.filter((r) => !existingIds.has(r.id));
+      this.setCatalog(missingSpecial.length > 0 ? [...missingSpecial, ...cached.reciters] : cached.reciters);
     }
 
     const isStale = !cached || Date.now() - cached.updatedAt > CATALOG_TTL_MS;
@@ -553,7 +597,10 @@ class ReciterCatalogService {
       }
 
       if (remoteProfiles.length > 0) {
-        const merged = mergeAndDedupeCatalog(VERIFIED_AYAH_SYNCED_RECITERS, remoteProfiles);
+        const merged = mergeAndDedupeCatalog(
+          VERIFIED_AYAH_SYNCED_RECITERS,
+          [...VERIFIED_SPECIAL_SURAH_RECITERS, ...remoteProfiles]
+        );
         this.setCatalog(merged);
         const counts = this.getCounts();
         try {

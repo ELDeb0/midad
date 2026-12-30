@@ -33,6 +33,8 @@ interface ShareCardStudioProps {
   defaultTemplateId?: ShareTemplateId;
   /** Compact mode when rendered inside a modal dialog. */
   inModal?: boolean;
+  /** Optional callback to open the calm How-to-Share guide. */
+  onOpenGuide?: () => void;
 }
 
 export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
@@ -41,6 +43,7 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
   useArabicIndic = true,
   defaultTemplateId = 'night',
   inModal = false,
+  onOpenGuide,
 }) => {
   const [selectedPresetKey, setSelectedPresetKey] = useState<string>(
     CONTEMPLATION_VERSES[0].ayahKey
@@ -207,13 +210,8 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
     aspectRatio
   );
 
-  const handleDownloadPng = async () => {
-    const canvas = previewCanvasRef.current;
-    if (!canvas) return;
-    setExporting(true);
+  const triggerBlobDownload = (blob: Blob | null, canvas: HTMLCanvasElement): boolean => {
     try {
-      await renderShareCardToCanvas(canvas, buildRenderOptions());
-      const blob = await canvasToPngBlob(canvas);
       const url = blob ? URL.createObjectURL(blob) : canvas.toDataURL('image/png', 1);
       const a = document.createElement('a');
       a.href = url;
@@ -224,8 +222,27 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
       if (blob) {
         window.setTimeout(() => URL.revokeObjectURL(url), 4000);
       }
-      setShareStatus('حُفظت البطاقة بدقة عالية.');
-      setTimeout(() => setShareStatus(null), 2600);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleDownloadPng = async () => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    setExporting(true);
+    try {
+      await renderShareCardToCanvas(canvas, buildRenderOptions());
+      const blob = await canvasToPngBlob(canvas);
+      const ok = triggerBlobDownload(blob, canvas);
+      setShareStatus(
+        ok ? 'حُفظت البطاقة بدقة عالية.' : 'تعذّر تصدير الصورة على هذا المتصفح — يمكنك نسخ النص.'
+      );
+      window.setTimeout(() => setShareStatus(null), 3200);
+    } catch {
+      setShareStatus('تعذّر إنشاء الصورة حالياً — يمكنك إعادة المحاولة أو نسخ النص.');
+      window.setTimeout(() => setShareStatus(null), 3200);
     } finally {
       setExporting(false);
     }
@@ -238,37 +255,51 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
     try {
       await renderShareCardToCanvas(canvas, buildRenderOptions());
       const blob = await canvasToPngBlob(canvas);
-      const file = blob ? new File([blob], exportFilename, {type: 'image/png'}) : null;
+      const file =
+        blob && typeof File !== 'undefined'
+          ? new File([blob], exportFilename, {type: 'image/png'})
+          : null;
 
-      const outcome = await shareBridge.share({
-        files: file ? [file] : undefined,
-        title: `مِداد — ${verseData.citationText}`,
-        text: formattedTextPayload,
-      });
+      // Guard Web Share Level 2 file sharing explicitly
+      const canShareFile =
+        Boolean(file) &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({files: [file!]});
 
-      if (outcome === 'shared') {
-        setShareStatus('تمت المشاركة بنجاح.');
-      } else if (outcome === 'unsupported' || outcome === 'copied') {
-        // Fallback smoothly to PNG download when browser cannot share File objects
-        if (blob) {
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = exportFilename;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-          setShareStatus('تم حفظ الصورة (المشاركة المباشرة غير متاحة في هذا المتصفح).');
-        } else {
-          setShareStatus('نُسخ النص مع المرجع.');
+      if (canShareFile && file) {
+        const outcome = await shareBridge.share({
+          files: [file],
+          title: `مِداد — ${verseData.citationText}`,
+          text: formattedTextPayload,
+        });
+        if (outcome === 'shared') {
+          setShareStatus('تمت المشاركة بنجاح.');
+          window.setTimeout(() => setShareStatus(null), 2800);
+          return;
+        }
+        if (outcome === 'cancelled') {
+          return;
         }
       }
-      if (outcome !== 'cancelled') {
-        setTimeout(() => setShareStatus(null), 3000);
+
+      // Smooth fallback for desktop / unsupported file sharing / NotAllowedError
+      const saved = triggerBlobDownload(blob, canvas);
+      if (saved) {
+        setShareStatus('حُفظت الصورة جاهزةً للمشاركة (المشاركة المباشرة غير مدعومة هنا).');
+      } else {
+        const copiedOk = await clipboardBridge.copyText(formattedTextPayload);
+        setShareStatus(copiedOk ? 'نُسخ النص مع المرجع.' : 'تعذّرت المشاركة في هذا المتصفح.');
       }
-    } catch {
-      // User dismissed native share sheet
+      window.setTimeout(() => setShareStatus(null), 3400);
+    } catch (err) {
+      // User dismissed share sheet silently; fall back for any other failure
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      const saved = triggerBlobDownload(null, canvas);
+      setShareStatus(
+        saved ? 'حُفظت الصورة جاهزةً للمشاركة.' : 'تعذّرت المشاركة المباشرة — يمكنك نسخ النص.'
+      );
+      window.setTimeout(() => setShareStatus(null), 3400);
     } finally {
       setExporting(false);
     }
@@ -278,7 +309,14 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
     const ok = await clipboardBridge.copyText(formattedTextPayload);
     if (ok) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setShareStatus('نُسخ نص الآية مع المرجع.');
+      window.setTimeout(() => {
+        setCopied(false);
+        setShareStatus(null);
+      }, 2200);
+    } else {
+      setShareStatus('تعذّر النسخ التلقائي في هذا المتصفح.');
+      window.setTimeout(() => setShareStatus(null), 2800);
     }
   };
 
@@ -540,8 +578,20 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
           </button>
         </div>
 
+        {onOpenGuide && (
+          <div className="pt-1 text-center">
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="text-xs text-ink-muted underline decoration-hairline underline-offset-4 hover:text-accent cursor-pointer"
+            >
+              طريقة مشاركة أي آية من المصحف
+            </button>
+          </div>
+        )}
+
         {shareStatus && (
-          <p role="status" className="text-xs text-accent">
+          <p role="status" className="text-xs text-accent text-center">
             {shareStatus}
           </p>
         )}

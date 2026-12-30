@@ -26,6 +26,7 @@
   --midad-accent: #C6A265;
   --midad-on-accent: #111312;
   --midad-accent-soft: rgba(198, 162, 101, 0.12);
+  --midad-danger: #F28B82;
   --midad-ornament: #C6A265;
   --midad-hairline: rgba(237, 230, 214, 0.09);
   --midad-hairline-strong: rgba(237, 230, 214, 0.18);
@@ -52,6 +53,7 @@
   --midad-accent: #8C6A32;
   --midad-on-accent: #FAF6EE;
   --midad-accent-soft: rgba(140, 106, 50, 0.10);
+  --midad-danger: #9E2A2B;
   --midad-ornament: #8C6A32;
   --midad-hairline: #E1D7C4;
   --midad-hairline-strong: #C9BDA6;
@@ -78,6 +80,7 @@
   --midad-accent: #2B5C52;
   --midad-on-accent: #F4EFE5;
   --midad-accent-soft: rgba(43, 92, 82, 0.11);
+  --midad-danger: #8C2D2E;
   --midad-ornament: #2B5C52;
   --midad-hairline: rgba(43, 35, 29, 0.13);
   --midad-hairline-strong: rgba(43, 35, 29, 0.24);
@@ -104,6 +107,7 @@
   --midad-accent: #A6864F;
   --midad-on-accent: #090A09;
   --midad-accent-soft: rgba(166, 134, 79, 0.13);
+  --midad-danger: #E8837A;
   --midad-ornament: #A6864F;
   --midad-hairline: rgba(217, 208, 191, 0.08);
   --midad-hairline-strong: rgba(217, 208, 191, 0.16);
@@ -277,6 +281,10 @@ html[data-senior="true"] select {
 
 .text-accent {
   color: var(--midad-accent);
+}
+
+.text-danger {
+  color: var(--midad-danger);
 }
 
 .text-ornament {

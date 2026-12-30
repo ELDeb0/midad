@@ -1,3 +1,5 @@
+import {copyUnicodeText} from '../utils/clipboard';
+
 /**
  * Capacitor-ready platform abstraction layer.
  * Keeps browser-only APIs (Wake Lock, Cache API, MediaSession) decoupled
@@ -168,19 +170,12 @@ export const offlineCacheBridge = {
 
 /**
  * Thin clipboard adapter.
- * Uses `navigator.clipboard` on web; swap for `@capacitor/clipboard` later.
+ * Uses `navigator.clipboard` with hidden `<textarea>` fallback on web;
+ * swap for `@capacitor/clipboard` later.
  */
 export const clipboardBridge = {
   async copyText(text: string): Promise<boolean> {
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      return false;
-    }
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      return false;
-    }
+    return copyUnicodeText(text);
   },
 };
 
@@ -194,7 +189,7 @@ export type ShareOutcome = 'shared' | 'copied' | 'cancelled' | 'unsupported';
 
 /**
  * Thin share adapter.
- * Uses Web Share API (falling back cleanly to clipboard) on web;
+ * Uses Web Share API (falling back cleanly to clipboard on unsupported/NotAllowedError) on web;
  * swap for `@capacitor/share` later without touching UI components.
  */
 export const shareBridge = {
@@ -204,8 +199,8 @@ export const shareBridge = {
         payload.files &&
         payload.files.length > 0 &&
         typeof navigator !== 'undefined' &&
-        navigator.canShare?.({files: payload.files}) &&
-        navigator.share
+        typeof navigator.share === 'function' &&
+        navigator.canShare?.({files: payload.files})
       ) {
         await navigator.share({
           files: payload.files,
@@ -214,7 +209,11 @@ export const shareBridge = {
         });
         return 'shared';
       }
-      if (typeof navigator !== 'undefined' && navigator.share) {
+      if (
+        (!payload.files || payload.files.length === 0) &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function'
+      ) {
         await navigator.share({
           title: payload.title,
           text: payload.text,
@@ -226,8 +225,14 @@ export const shareBridge = {
         return copied ? 'copied' : 'unsupported';
       }
       return 'unsupported';
-    } catch {
-      return 'cancelled';
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'AbortError') return 'cancelled';
+      if (payload.text) {
+        const copied = await clipboardBridge.copyText(payload.text);
+        return copied ? 'copied' : 'unsupported';
+      }
+      return 'unsupported';
     }
   },
 };

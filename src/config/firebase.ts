@@ -11,7 +11,19 @@ import {
   getFirestore,
   type Firestore,
 } from 'firebase/firestore';
-import firebaseAppletConfig from '../../firebase-applet-config.json';
+
+declare const __MIDAD_FIREBASE_FALLBACK__:
+  | Partial<{
+      apiKey: string;
+      authDomain: string;
+      projectId: string;
+      storageBucket: string;
+      messagingSenderId: string;
+      appId: string;
+      firestoreDatabaseId: string;
+      recaptchaSiteKey: string;
+    }>
+  | undefined;
 
 interface FirebaseEnvConfig {
   apiKey: string;
@@ -32,16 +44,11 @@ function pickString(envVal: unknown, fallbackVal: unknown): string {
 
 function readFirebaseConfig(): FirebaseEnvConfig {
   const env = import.meta.env ?? {};
-  const fallback = (firebaseAppletConfig ?? {}) as Partial<{
-    apiKey: string;
-    authDomain: string;
-    projectId: string;
-    storageBucket: string;
-    messagingSenderId: string;
-    appId: string;
-    firestoreDatabaseId: string;
-    recaptchaSiteKey: string;
-  }>;
+  const fallback =
+    typeof __MIDAD_FIREBASE_FALLBACK__ !== 'undefined' &&
+    __MIDAD_FIREBASE_FALLBACK__
+      ? __MIDAD_FIREBASE_FALLBACK__
+      : {};
 
   return {
     apiKey: pickString(env.VITE_FIREBASE_API_KEY, fallback.apiKey),

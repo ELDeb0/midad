@@ -1,5 +1,8 @@
 {
   "rewrites": [
-    {"source": "/((?!api/|assets/|sw\\.js|workbox-|manifest\\.webmanifest|.*\\..*).*)", "destination": "/index.html"}
+    {
+      "source": "/((?!api/|assets/|sw\\.js|sw-notifications\\.js|registerSW\\.js|workbox-|manifest\\.webmanifest|sitemap\\.xml|robots\\.txt|llms\\.txt|llms-full\\.txt|.*\\..*).*)",
+      "destination": "/index.html"
+    }
   ]
 }

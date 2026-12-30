@@ -1,0 +1,74 @@
+/*
+ * Midad Centralized Stacking Context & Chrome Measurement Tokens
+ * Every positioned layer MUST reference these semantic tokens — never arbitrary z-[999].
+ */
+:root {
+  --z-paper: 0;
+  --z-header: 20;
+  --z-ayah-pill: 30;
+  --z-bottom-stack: 40;
+  --z-backdrop: 50;
+  --z-sheet: 60;
+  --z-modal: 70;
+  --z-toast: 80;
+
+  /* Live measured heights published via ResizeObserver (safe fallbacks prevent CLS) */
+  --header-h: 48px;
+  --bottom-stack-h: 64px;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --header-h: 0px;
+    --bottom-stack-h: 0px;
+  }
+}
+
+.z-layer-paper {
+  z-index: var(--z-paper);
+}
+
+.z-layer-header {
+  z-index: var(--z-header);
+}
+
+.z-layer-ayah-pill {
+  z-index: var(--z-ayah-pill);
+}
+
+.z-layer-bottom-stack {
+  z-index: var(--z-bottom-stack);
+}
+
+.z-layer-backdrop {
+  z-index: var(--z-backdrop);
+}
+
+.z-layer-sheet {
+  z-index: var(--z-sheet);
+}
+
+.z-layer-modal {
+  z-index: var(--z-modal);
+}
+
+.z-layer-toast {
+  z-index: var(--z-toast);
+}
+
+/* Safe dynamic bottom clearance so last ayah / row / button is NEVER hidden behind chrome */
+.pb-bottom-stack {
+  padding-bottom: calc(var(--bottom-stack-h, 64px) + env(safe-area-inset-bottom, 0px) + 28px);
+}
+
+/* Safe dvh shell height with vh fallback for older mobile browsers */
+.min-h-app-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Safe scroll margins for Fluid Reflow auto-scroll so active ayah clears header & BottomChromeStack */
+.ayah-scroll-target {
+  scroll-margin-top: calc(var(--header-h, 0px) + 24px);
+  scroll-margin-bottom: calc(var(--bottom-stack-h, 64px) + 32px);
+}

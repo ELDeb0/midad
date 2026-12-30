@@ -1,0 +1,6 @@
+{
+  "name": "مِداد | Midad",
+  "description": "مصحف رقمي هادئ يعمل دون اتصال، خالٍ من الإعلانات والتتبع، بروح الحبر والورق.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

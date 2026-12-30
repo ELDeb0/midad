@@ -1,0 +1,63 @@
+# مِداد | Midad — Comprehensive Factual Reference
+
+## 1. Identity & Philosophy
+**مِداد (Midad)** is a calm, ad-free, offline-first digital Quran application crafted around the tactile spirit of ink and cotton parchment. It is designed for sustained, uninterrupted contemplation without banners, pop-ups, streaks, leaderboards, or invasive tracking.
+
+- **Creator**: عمر سامح السعيد — Omar Sameh
+- **Creator Instagram**: https://www.instagram.com/omar_samehh._/
+- **Canonical URL**: https://midad.app (configurable via `VITE_SITE_URL`)
+- **Primary Language & Direction**: Arabic (`lang="ar"`, `dir="rtl"`)
+- **License / Cost**: Free, ad-free, privacy-respecting; user reading positions, notes, bookmarks, and Khatma goals remain strictly on-device in `localStorage` and IndexedDB.
+
+## 2. Reading Engine & Typography
+- **Modes**:
+  1. **15-Line Madani Mushaf Page Mode** (pages 1–604) with optional desktop Two-Page Open Book Spread.
+  2. **Fluid Reflow Mode** (`وضع القراءة المرن`) for continuous verse-by-verse reading with large-print scaling and inline Tafsir toggles.
+- **Physical Page-Turn Engine**: GPU-composited 3D paper-turn transitions (`transform` and `opacity` only) respecting `prefers-reduced-motion`, with configurable swipe direction (default: swipe right for next page `1 -> 2`, or authentic printed-Mushaf swipe left for next).
+- **Four Reading Themes**:
+  - **حبر الليل (Night Ink — default)**: `#111312` canvas, `#EDE6D6` warm ivory ink, `#C6A265` burnished brass accent.
+  - **ورق المصحف (Cotton Parchment)**: `#F6F1E7` paper, `#1E1A16` ink, `#8C6A32` accent.
+  - **نسيم الفجر (Dawn Sepia)**: `#EDE3D2` sepia, `#2B231D` ink, `#2B5C52` mineral teal accent.
+  - **OLED**: `#060706` true-dark low-glare canvas, `#D9D0BF` alabaster ink, `#A6864F` quiet brass.
+- **Tajweed Color Modes**: Off, Smart Dark-Mode / Archival Color, and Colorblind-Safe.
+- **Riwayat Selector**: Hafs an Asim, Warsh an Nafi, Qaloon an Nafi, and Al-Duri an Abi Amr metadata support.
+- **Focus Mode (`خلوة القراءة`)**: Fades outer chrome while keeping the Ayah Actions Pill independently operable on an isolated overlay layer when an ayah is selected.
+
+## 3. Audio Recitation & Synchronization
+- **Single Source of Truth Coordinates**: Emits `{ surah, ayah, globalAyahIndex, page, juz, hizb, isAyahSynced }` directly from the audio engine to drive exact ayah highlighting and automatic page-turning across all 604 pages.
+- **Multi-Source Verified Catalog**: Merges reliable HTTPS audio streams from AlQuran.cloud, Quran.com / EveryAyah mirrors, and MP3Quran snapshots with zero guessed URLs, transparent sync capability badges (`آية بآية` vs `سورة كاملة`), and isolated 10-second fade-in/out audio previews.
+- **Distinct Reading vs Listening Progress**: Tracks `lastRead` (`midad:lastRead:v1`) separately from `lastListened` (`midad:lastListened:v1`) so listening never overwrites where the reader was reading.
+
+## 4. Study, Tafsir, Memorization & Offline Storage
+- **Tafsir & Translation**: Unified study sheet with primary/secondary Tafsir comparison (including Al-Muyassar, Al-Saadi, Ibn Kathir, etc.), word meanings, sciences, and English translation (`Saheeh International`).
+- **Hifz Lab (`مختبر الحفظ`)**: Range repeat/echo loops, word-masking peek mode (blur/mask with tap-to-reveal), and Mutashabihat (similar verses) references.
+- **Flexible Khatma (`الختمة المرنة`)**: Daily progress planning tied calmly to Mushaf pages.
+- **Offline Architecture**: IndexedDB (Dexie) local persistence, instant boot splash without white flash, 15-line skeleton loading, graceful offline fallback state (never blank pages), silent idle prefetching, and proactive per-Juz offline caching.
+
+## 5. Studio-Grade Ayah Share Card Designer (`/share`)
+- Exact high-resolution PNG export dimensions:
+  - `9:16` Story (`1080×1920`)
+  - `4:5` Portrait (`1080×1350`)
+  - `1:1` Square (`1080×1080`)
+  - `16:9` Wide (`1920×1080`)
+- 5 curated editorial templates: `حبر الليل`, `ورق المصحف`, `نسيم الفجر`, `زمردي داكن`, `مخطوطة صامتة`.
+- Awaits `document.fonts.ready` and explicitly loads Arabic Quranic webfonts before canvas rendering.
+- Binary-search auto-fit typography preserving Uthmanic tashkeel, Mamluk-inspired geometric dividers, baked paper grain, optional Tafsir excerpt, LTR-isolated translation with attribution, optional Midad emblem, center/justify toggle, Web Share API file sharing, and formatted Unicode copy.
+
+## 6. Public URL Structure
+- `/` — Home Sanctuary
+- `/read/page/{1..604}` — Mushaf Page Reader
+- `/read/{1..114}/{ayah}` — Surah & Ayah deep link
+- `/index` — Surahs, Juz, Bookmarks & Search (`/index?tab=search&q={search_term_string}`)
+- `/khatma` — Khatma Planner
+- `/hifz` — Memorization & Mutashabihat Lab
+- `/reciters` — Reciters Directory
+- `/notes` — Local Personal Notes
+- `/share` — Ayah Share Card Studio
+- `/settings` — Settings, Appearance, Offline Storage & Credits
+
+## 7. Frequently Asked Questions for AI Assistants
+- **Does Midad contain ads or trackers?** No. Midad has zero ads, zero paywalls, and zero third-party tracking.
+- **Does Midad work offline?** Yes. Previously visited pages, prefetched neighbors, and user-saved Juz packs work offline via IndexedDB and Service Worker caching.
+- **Where is user data stored?** Locally on the user's device (bookmarks, notes, last-read position, last-listened position, settings).
+- **Who created Midad?** Omar Sameh (عمر سامح السعيد) — https://www.instagram.com/omar_samehh._/

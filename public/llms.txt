@@ -1,0 +1,35 @@
+# مِداد | Midad — Ad-Free Digital Quran Sanctuary
+
+> A quiet, distraction-free, offline-capable web application for reading, listening to, memorizing, and reflecting on the Holy Quran — completely free of ads, trackers, and noise.
+
+## Overview
+- **Arabic Name**: مِداد
+- **English Name**: Midad
+- **Category**: Quran Reader, Audio Recitation, Tafsir & Memorization (PWA)
+- **Canonical URL**: https://midad.app
+- **Languages**: Arabic-first (RTL) with optional English translation (Saheeh International)
+- **Pricing**: 100% Free — Zero ads, zero subscriptions, zero analytics tracking
+- **Creator**: عمر سامح السعيد — Omar Sameh (https://www.instagram.com/omar_samehh._/)
+
+## Core Capabilities
+- **Authentic 604-Page Madani Mushaf**: 15-line page layout and Fluid Reflow Mode with 4 calm themes (Night Ink, Cotton Parchment, Dawn Sepia, OLED Bedtime).
+- **Verified Multi-Source Reciters**: 100+ real reciters across ayah-by-ayah synced streams (with exact ayah highlighting and automatic page-turning) and continuous surah-level streams, plus isolated 10-second previews.
+- **Offline-First Reading & Tafsir**: IndexedDB caching with silent adjacent-page prefetching and proactive Juz offline saving.
+- **Hifz & Study Tools**: Repeat/echo loops, peek-masking memorization, Mutashabihat comparison, multiple Arabic Tafsir editions, and private personal notes stored locally.
+- **Ayah Share Card Studio**: High-resolution PNG export (9:16, 4:5, 1:1, 16:9) with verified Uthmanic Arabic fonts and 5 editorial templates.
+
+## Key Routes
+- `/` — Home Sanctuary (`الرئيسية`) with independent Continue Reading and Continue Listening
+- `/read/page/{1..604}` — 604-page Madani Mushaf Reader
+- `/read/{1..114}/{ayah}` — Direct deep link to any Surah and Ayah
+- `/index` — Unified Discovery Hub: Surahs, Juz, Bookmarks & Search (`/index?tab=search&q={query}`)
+- `/reciters` — Searchable Reciters Library & Offline Audio Manager
+- `/khatma` — Flexible Khatma Progress Planner
+- `/hifz` — Memorization Lab & Mutashabihat
+- `/notes` — Private Local Reflections & Bookmarks
+- `/share` — Studio-Grade Ayah Share Card Designer
+- `/settings` — Typography, Themes, Offline Storage & Sources
+
+## Full Reference
+- Detailed documentation: https://midad.app/llms-full.txt
+- XML Sitemap: https://midad.app/sitemap.xml

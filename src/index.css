@@ -1,0 +1,550 @@
+@import "tailwindcss";
+@import "./styles/layers.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * KFGQPC Uthmanic Script HAFS font-face declaration.
+ * Falls back gracefully to Amiri Quran and Scheherazade New when local font files
+ * are not bundled inside the device package.
+ */
+@font-face {
+  font-family: "KFGQPC Uthmanic Script HAFS";
+  src: local("KFGQPC Uthmanic Script HAFS"),
+    local("UthmanicHafs"),
+    local("Amiri Quran");
+  font-display: swap;
+}
+
+/* 1. Night Ink (DEFAULT — Warm obsidian charcoal, unbleached ivory, burnished brass) */
+:root,
+[data-theme="night"] {
+  --midad-canvas: #111312;
+  --midad-sheet: #181B19;
+  --midad-ink: #EDE6D6;
+  --midad-ink-secondary: #C8C3B7;
+  --midad-ink-muted: #9B9E94;
+  --midad-accent: #C6A265;
+  --midad-on-accent: #111312;
+  --midad-accent-soft: rgba(198, 162, 101, 0.12);
+  --midad-ornament: #C6A265;
+  --midad-hairline: rgba(237, 230, 214, 0.09);
+  --midad-hairline-strong: rgba(237, 230, 214, 0.18);
+  --midad-selected: rgba(198, 162, 101, 0.12);
+  --midad-hover: rgba(237, 230, 214, 0.045);
+  --midad-surface-bar: rgba(24, 27, 25, 0.94);
+  /* Smart Dark-Mode Tajweed tokens (soft, zero eye-burn on Night Ink) */
+  --tw-ghunnah: #88B899;
+  --tw-madd: #D89B82;
+  --tw-qalqalah: #86B3CC;
+  --tw-idgham: #B79BC9;
+  --tw-wasl: #8C8E84;
+  --midad-spine-right: inset 18px 0 26px -18px rgba(0, 0, 0, 0.48);
+  --midad-spine-left: inset -18px 0 26px -18px rgba(0, 0, 0, 0.48);
+}
+
+/* 2. Cotton Parchment (Day) */
+[data-theme="parchment"] {
+  --midad-canvas: #F6F1E7;
+  --midad-sheet: #EFE8DA;
+  --midad-ink: #1E1A16;
+  --midad-ink-secondary: #433D35;
+  --midad-ink-muted: #6D665C;
+  --midad-accent: #8C6A32;
+  --midad-on-accent: #FAF6EE;
+  --midad-accent-soft: rgba(140, 106, 50, 0.10);
+  --midad-ornament: #8C6A32;
+  --midad-hairline: #E1D7C4;
+  --midad-hairline-strong: #C9BDA6;
+  --midad-selected: rgba(140, 106, 50, 0.10);
+  --midad-hover: rgba(30, 26, 22, 0.04);
+  --midad-surface-bar: rgba(246, 241, 231, 0.94);
+  /* Cotton Parchment Tajweed tokens (refined archival ink pigments) */
+  --tw-ghunnah: #2D6A4F;
+  --tw-madd: #9C4221;
+  --tw-qalqalah: #1D5B79;
+  --tw-idgham: #6B4673;
+  --tw-wasl: #7D7569;
+  --midad-spine-right: inset 18px 0 26px -20px rgba(30, 26, 22, 0.14);
+  --midad-spine-left: inset -18px 0 26px -20px rgba(30, 26, 22, 0.14);
+}
+
+/* 3. Dawn Sepia (Mineral Forest Teal accent) */
+[data-theme="dawn"] {
+  --midad-canvas: #EDE3D2;
+  --midad-sheet: #E4D8C4;
+  --midad-ink: #2B231D;
+  --midad-ink-secondary: #4B4036;
+  --midad-ink-muted: #665B50;
+  --midad-accent: #2B5C52;
+  --midad-on-accent: #F4EFE5;
+  --midad-accent-soft: rgba(43, 92, 82, 0.11);
+  --midad-ornament: #2B5C52;
+  --midad-hairline: rgba(43, 35, 29, 0.13);
+  --midad-hairline-strong: rgba(43, 35, 29, 0.24);
+  --midad-selected: rgba(43, 92, 82, 0.11);
+  --midad-hover: rgba(43, 35, 29, 0.04);
+  --midad-surface-bar: rgba(237, 227, 210, 0.94);
+  /* Dawn Sepia Tajweed tokens */
+  --tw-ghunnah: #245C4F;
+  --tw-madd: #8F3D25;
+  --tw-qalqalah: #265173;
+  --tw-idgham: #5F426B;
+  --tw-wasl: #786D61;
+  --midad-spine-right: inset 18px 0 26px -20px rgba(43, 35, 29, 0.16);
+  --midad-spine-left: inset -18px 0 26px -20px rgba(43, 35, 29, 0.16);
+}
+
+/* 4. OLED Bedtime (Low-glare alabaster & quiet brass) */
+[data-theme="oled"] {
+  --midad-canvas: #060706;
+  --midad-sheet: #0E100E;
+  --midad-ink: #D9D0BF;
+  --midad-ink-secondary: #B0AA9F;
+  --midad-ink-muted: #8E8A80;
+  --midad-accent: #A6864F;
+  --midad-on-accent: #090A09;
+  --midad-accent-soft: rgba(166, 134, 79, 0.13);
+  --midad-ornament: #A6864F;
+  --midad-hairline: rgba(217, 208, 191, 0.08);
+  --midad-hairline-strong: rgba(217, 208, 191, 0.16);
+  --midad-selected: rgba(166, 134, 79, 0.13);
+  --midad-hover: rgba(217, 208, 191, 0.04);
+  --midad-surface-bar: rgba(14, 16, 14, 0.95);
+  /* OLED Bedtime Tajweed tokens (extra low glare) */
+  --tw-ghunnah: #78A387;
+  --tw-madd: #BD8770;
+  --tw-qalqalah: #749BB2;
+  --tw-idgham: #9F87AE;
+  --tw-wasl: #74726A;
+  --midad-spine-right: inset 18px 0 24px -18px rgba(0, 0, 0, 0.72);
+  --midad-spine-left: inset -18px 0 24px -18px rgba(0, 0, 0, 0.72);
+}
+
+@layer base {
+  html {
+    direction: rtl;
+    background-color: var(--midad-canvas);
+    color: var(--midad-ink);
+    font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+    overscroll-behavior-y: contain;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--midad-canvas);
+    color: var(--midad-ink);
+    overscroll-behavior-y: contain;
+    transition: background-color 280ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* Prevent pull-to-refresh chaining inside scrollable sheets/modals */
+  [role="dialog"] .overflow-y-auto,
+  .overflow-y-auto {
+    overscroll-behavior-y: contain;
+  }
+
+  /* Prevent iOS Safari / Android browsers from auto-zooming on focused inputs */
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 1.5px solid var(--midad-accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Senior / Easy Reading Mode ("وضع القراءة المريحة / كبار السن") */
+html[data-senior="true"] {
+  font-size: 112.5%;
+}
+
+html[data-senior="true"][data-theme="night"] {
+  --midad-ink-secondary: #DCD7CC;
+  --midad-ink-muted: #B8BBAE;
+}
+
+html[data-senior="true"][data-theme="parchment"] {
+  --midad-ink-secondary: #2F2923;
+  --midad-ink-muted: #524B42;
+}
+
+html[data-senior="true"][data-theme="dawn"] {
+  --midad-ink-secondary: #372E26;
+  --midad-ink-muted: #52483E;
+}
+
+html[data-senior="true"] button,
+html[data-senior="true"] [role="tab"],
+html[data-senior="true"] [role="switch"],
+html[data-senior="true"] select {
+  min-height: 52px;
+}
+
+/* Tactile repeating paper-grain overlay (pointer-events: none, ultra-subtle 0.025) */
+.paper-grain-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 220px 220px;
+}
+
+/* Dedicated typography utilities */
+.font-quran {
+  font-family: "KFGQPC Uthmanic Script HAFS", "Amiri Quran", "Scheherazade New", serif;
+  font-feature-settings: "liga" 1, "calt" 1, "kern" 1, "mark" 1, "mkmk" 1;
+  text-rendering: optimizeLegibility;
+}
+
+.font-editorial {
+  font-family: "Amiri", "Scheherazade New", serif;
+}
+
+.font-translation {
+  font-family: "Lora", Georgia, "Times New Roman", serif;
+}
+
+.font-mono-tabular {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Strict BiDi isolation for LTR citations, translations, timestamps, hashes */
+.bidi-ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Optical compensation in dark ink modes */
+.dark .font-quran {
+  letter-spacing: 0.004em;
+}
+
+/* Semantic surface & hairline utilities */
+.border-hairline {
+  border-color: var(--midad-hairline);
+}
+
+.border-hairline-strong {
+  border-color: var(--midad-hairline-strong);
+}
+
+.bg-canvas {
+  background-color: var(--midad-canvas);
+}
+
+.bg-sheet {
+  background-color: var(--midad-sheet);
+}
+
+.text-ink {
+  color: var(--midad-ink);
+}
+
+.text-ink-secondary {
+  color: var(--midad-ink-secondary);
+}
+
+.text-ink-muted {
+  color: var(--midad-ink-muted);
+}
+
+.text-accent {
+  color: var(--midad-accent);
+}
+
+.text-ornament {
+  color: var(--midad-ornament);
+}
+
+.bg-accent-soft {
+  background-color: var(--midad-accent-soft);
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Refined thin slider styling for font scaling */
+input[type="range"].midad-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 2px;
+  background: var(--midad-hairline-strong);
+  border-radius: 9999px;
+}
+
+input[type="range"].midad-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--midad-accent);
+  border: 2px solid var(--midad-sheet);
+  cursor: pointer;
+}
+
+input[type="range"].midad-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--midad-accent);
+  border: 2px solid var(--midad-sheet);
+  cursor: pointer;
+}
+
+/* Open-book inner spine shadows (true RTL spread) */
+.book-spine-right {
+  box-shadow: var(--midad-spine-right);
+}
+
+.book-spine-left {
+  box-shadow: var(--midad-spine-left);
+}
+
+/* Theme-tuned Tajweed rule spans (color-only and colorblind-safe patterned modes) */
+.tw-ghunnah { color: var(--tw-ghunnah); }
+.tw-madd { color: var(--tw-madd); }
+.tw-qalqalah { color: var(--tw-qalqalah); }
+.tw-idgham { color: var(--tw-idgham); }
+.tw-wasl { color: var(--tw-wasl); }
+
+.tw-cb-ghunnah {
+  color: var(--tw-ghunnah);
+  text-decoration: underline;
+  text-decoration-style: solid;
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 0.42em;
+  text-decoration-skip-ink: none;
+}
+
+.tw-cb-madd {
+  color: var(--tw-madd);
+  text-decoration: underline;
+  text-decoration-style: double;
+  text-decoration-thickness: 1.4px;
+  text-underline-offset: 0.42em;
+  text-decoration-skip-ink: none;
+}
+
+.tw-cb-qalqalah {
+  color: var(--tw-qalqalah);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.42em;
+  text-decoration-skip-ink: none;
+}
+
+.tw-cb-idgham {
+  color: var(--tw-idgham);
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 0.42em;
+  text-decoration-skip-ink: none;
+}
+
+.tw-cb-wasl {
+  color: var(--tw-wasl);
+}
+
+/* Calm 900ms fading brass highlight wash when resuming an exact ayah */
+@keyframes midadResumePulse {
+  0% {
+    background-color: rgba(198, 162, 101, 0.30);
+    box-shadow: 0 0 0 1px rgba(198, 162, 101, 0.35);
+  }
+  45% {
+    background-color: rgba(198, 162, 101, 0.16);
+    box-shadow: 0 0 0 1px rgba(198, 162, 101, 0.16);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 1px transparent;
+  }
+}
+
+.ayah-resume-pulse {
+  border-radius: 0.375rem;
+  animation: midadResumePulse 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Part 2A: MidadSplash bespoke SVG stroke draw (~600ms, GPU opacity for drop & wordmark) */
+@keyframes midadStrokeDraw {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0.3;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes midadSplashFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.midad-splash-stroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: midadStrokeDraw 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.midad-splash-stroke-delay {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: midadStrokeDraw 560ms cubic-bezier(0.22, 1, 0.36, 1) 110ms forwards;
+}
+
+.midad-splash-drop {
+  opacity: 0;
+  animation: midadSplashFadeUp 340ms cubic-bezier(0.22, 1, 0.36, 1) 360ms forwards;
+}
+
+.midad-splash-wordmark {
+  opacity: 0;
+  animation: midadSplashFadeUp 420ms cubic-bezier(0.22, 1, 0.36, 1) 180ms forwards;
+}
+
+/* Part 2B: Calm GPU-only opacity shimmer for 15-line Mushaf skeleton (0.30 -> 0.58) */
+@keyframes midadSkeletonPulse {
+  0%, 100% {
+    opacity: 0.30;
+  }
+  50% {
+    opacity: 0.58;
+  }
+}
+
+.mushaf-skeleton-bar {
+  background-color: var(--midad-hairline-strong);
+  opacity: 0.38;
+  animation: midadSkeletonPulse 2.1s ease-in-out infinite;
+}
+
+/* Subtle archival double hairline inner frame for authentic Madani Mushaf pages */
+.mushaf-page-frame {
+  contain: layout paint style;
+}
+
+.mushaf-inner-double-frame {
+  pointer-events: none;
+  border: 1px solid var(--midad-hairline);
+}
+
+.mushaf-inner-double-frame::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1px solid var(--midad-hairline);
+  border-radius: inherit;
+  opacity: 0.55;
+}
+
+/* Part 2D: Static pre-baked lighting overlay gradients (ONLY opacity/transform animated) */
+.midad-page-turn-stage {
+  perspective: 1600px;
+}
+
+.midad-sheet-backface {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Part 3B: Calm 3-bar GPU-composited audio preview pulse (scaleY only) */
+@keyframes midadPreviewBarPulse {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.midad-pulse-bar {
+  width: 2px;
+  height: 11px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  transform-origin: bottom center;
+  animation: midadPreviewBarPulse 0.85s ease-in-out infinite;
+}
+
+/* Respect reduced motion preferences strictly */
+@media (prefers-reduced-motion: reduce) {
+  .midad-splash-stroke,
+  .midad-splash-stroke-delay,
+  .midad-splash-drop,
+  .midad-splash-wordmark {
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+
+  .mushaf-skeleton-bar {
+    animation: none !important;
+    opacity: 0.42 !important;
+  }
+
+  .midad-pulse-bar {
+    animation: none !important;
+    transform: scaleY(0.7) !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+

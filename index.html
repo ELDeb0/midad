@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="night" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <title>مِداد | القرآن الكريم قراءةً واستماعاً وتفسيراً بدون إعلانات</title>
+    <meta name="theme-color" content="#111312" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('midad-theme-pref');
+          var theme = raw === 'midnight' ? 'night' : raw === 'paper' ? 'parchment' : raw;
+          if (theme !== 'night' && theme !== 'parchment' && theme !== 'dawn' && theme !== 'oled') {
+            theme = 'night';
+          }
+          var bgMap = {
+            night: '#111312',
+            parchment: '#F6F1E7',
+            dawn: '#EDE3D2',
+            oled: '#060706'
+          };
+          var root = document.documentElement;
+          root.setAttribute('data-theme', theme);
+          var isDark = theme === 'night' || theme === 'oled';
+          if (isDark) root.classList.add('dark');
+          else root.classList.remove('dark');
+          root.style.backgroundColor = bgMap[theme];
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', bgMap[theme]);
+        } catch (e) {
+          document.documentElement.style.backgroundColor = '#111312';
+        }
+      })();
+    </script>
+    <meta
+      name="description"
+      content="اقرأ القرآن الكريم واستمع لتلاوات موثّقة مع التفسير والترجمة وأدوات الحفظ في مصحف رقمي هادئ يعمل دون اتصال، مجاني تماماً وبلا إعلانات أو تتبع."
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://midad.app/" />
+    <meta name="author" content="عمر سامح السعيد — Omar Sameh" />
+    <meta property="og:site_name" content="مِداد | Midad" />
+    <meta property="og:locale" content="ar_AR" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://midad.app/" />
+    <meta
+      property="og:title"
+      content="مِداد | القرآن الكريم قراءةً واستماعاً وتفسيراً بدون إعلانات"
+    />
+    <meta
+      property="og:description"
+      content="اقرأ القرآن الكريم واستمع لتلاوات موثّقة مع التفسير والترجمة وأدوات الحفظ في مصحف رقمي هادئ يعمل دون اتصال، مجاني تماماً وبلا إعلانات أو تتبع."
+    />
+    <meta property="og:image" content="https://midad.app/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="مِداد — القرآن الكريم قراءة واستماع وتفسير بلا إعلانات" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="مِداد | القرآن الكريم قراءةً واستماعاً وتفسيراً بدون إعلانات"
+    />
+    <meta
+      name="twitter:description"
+      content="اقرأ القرآن الكريم واستمع لتلاوات موثّقة مع التفسير والترجمة وأدوات الحفظ في مصحف رقمي هادئ يعمل دون اتصال، مجاني تماماً وبلا إعلانات أو تتبع."
+    />
+    <meta name="twitter:image" content="https://midad.app/og-image.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="مِداد" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&family=Lora:ital,wght@0,400;0,500;1,400&family=Scheherazade+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://midad.app/#website",
+            "url": "https://midad.app/",
+            "name": "مِداد | Midad",
+            "alternateName": "مِداد",
+            "inLanguage": "ar",
+            "description": "القرآن الكريم — قراءة واستماع وتفسير بلا إعلانات في مصحف رقمي هادئ يعمل دون اتصال.",
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": {
+                "@type": "EntryPoint",
+                "urlTemplate": "https://midad.app/index?q={search_term_string}"
+              },
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://midad.app/#app",
+            "name": "مِداد | Midad",
+            "url": "https://midad.app/",
+            "applicationCategory": "ReferenceApplication",
+            "operatingSystem": "Web, iOS, Android, macOS, Windows",
+            "browserRequirements": "Requires JavaScript and modern HTML5 browser",
+            "inLanguage": ["ar", "en"],
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "featureList": [
+              "604-page Madani Mushaf reading mode and fluid reflow mode",
+              "Verified ayah-by-ayah audio reciters with automatic page turning",
+              "Offline-first IndexedDB storage and per-Juz caching",
+              "Tafsir comparison, translation, Hifz repeat/peek tools, and Mutashabihat",
+              "High-resolution Ayah Share Card Studio (9:16, 4:5, 1:1, 16:9)"
+            ],
+            "author": {
+              "@id": "https://midad.app/#creator"
+            },
+            "creator": {
+              "@id": "https://midad.app/#creator"
+            }
+          },
+          {
+            "@type": "Person",
+            "@id": "https://midad.app/#creator",
+            "name": "Omar Sameh",
+            "alternateName": "عمر سامح السعيد",
+            "sameAs": ["https://www.instagram.com/omar_samehh._/"]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

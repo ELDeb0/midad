@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {MidadLogo} from '../../components/brand/MidadBrand';
 import {SubPageHeader} from '../../components/layout/SubPageHeader';
+import {missingFirebaseConfigKeys} from '../../config/firebase';
 import {useAuth} from './context/AuthProvider';
 import {
   DeleteAccountModal,
@@ -117,8 +118,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const [toastAr, setToastAr] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Shared / honeypot anti-spam
-  const [honeypot, setHoneypot] = useState('');
+  // Submission & cooldown state
   const [submitting, setSubmitting] = useState(false);
   const failedAttemptsRef = useRef(0);
   const [cooldownSec, setCooldownSec] = useState(0);
@@ -203,9 +203,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (honeypot.trim().length > 0 || submitting || cooldownSec > 0) return;
+    if (submitting || cooldownSec > 0) return;
     setSignInError(null);
     setSignInErrorCode(null);
+
+    if (!isConfigured) {
+      setSignInError(
+        'خدمة الحسابات السحابية غير مفعّلة على هذه النسخة لأن متغيرات البيئة (VITE_FIREBASE_*) غير مضافة بعد في إعدادات الاستضافة. يمكنك الاستمرار في القراءة كزائر دون حساب.'
+      );
+      setSignInErrorCode('auth/firebase-not-configured');
+      return;
+    }
 
     const emailRes = validateEmail(signInEmail);
     if (!emailRes.valid) {
@@ -245,9 +253,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (honeypot.trim().length > 0 || submitting || cooldownSec > 0) return;
+    if (submitting || cooldownSec > 0) return;
     setEmailExistsNotice(false);
     setSignUpErrorCode(null);
+
+    if (!isConfigured) {
+      setSignUpErrors({
+        form: 'خدمة الحسابات السحابية غير مفعّلة على هذه النسخة لأن متغيرات البيئة (VITE_FIREBASE_*) غير مضافة بعد في إعدادات الاستضافة. يمكنك الاستمرار في القراءة كزائر دون حساب.',
+      });
+      setSignUpErrorCode('auth/firebase-not-configured');
+      return;
+    }
 
     const errors: Record<string, string> = {};
     const nameRes = validateDisplayName(fullName);
@@ -309,10 +325,18 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (honeypot.trim().length > 0 || submitting || cooldownSec > 0) return;
+    if (submitting || cooldownSec > 0) return;
     setResetError(null);
     setResetErrorCode(null);
     setResetNotice(null);
+
+    if (!isConfigured) {
+      setResetError(
+        'خدمة الحسابات السحابية غير مفعّلة على هذه النسخة لأن متغيرات البيئة (VITE_FIREBASE_*) غير مضافة بعد في إعدادات الاستضافة.'
+      );
+      setResetErrorCode('auth/firebase-not-configured');
+      return;
+    }
 
     const emailRes = validateEmail(resetEmail);
     if (!emailRes.valid) {
@@ -417,14 +441,23 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
       {/* Graceful guest-only notice when env vars aren't configured */}
       {!isConfigured && (
-        <div className="mt-4 mb-6 p-5 rounded-xl bg-sheet border border-hairline flex items-start gap-3.5">
+        <div className="mt-4 mb-6 p-5 rounded-xl bg-sheet border border-[var(--midad-accent)]/40 flex items-start gap-3.5">
           <CloudOff size={19} strokeWidth={1.5} className="text-accent shrink-0 mt-0.5" />
-          <div className="space-y-1 text-sm">
+          <div className="space-y-1.5 text-sm min-w-0">
             <p className="font-medium text-ink">وضع القراءة المحلي (بدون حساب) مفعّل</p>
             <p className="text-xs text-ink-secondary leading-[1.8]">
               تعمل كل ميزات المصحف والتلاوة والتفسير والحفظ والفواصل محلياً على جهازك بالكامل.
-              ستظهر المزامنة السحابية تلقائياً عند تهيئة إعدادات المشروع.
+              لتفعيل تسجيل الدخول والمزامنة السحابية على هذه الاستضافة، أضف متغيرات{' '}
+              <span dir="ltr" className="bidi-ltr font-mono-tabular text-[11px] text-ink">
+                VITE_FIREBASE_*
+              </span>{' '}
+              في إعدادات البيئة ثم أعد النشر.
             </p>
+            {missingFirebaseConfigKeys.length > 0 && (
+              <p dir="ltr" className="bidi-ltr font-mono-tabular text-[11px] text-ink-muted text-right break-all">
+                Missing: {missingFirebaseConfigKeys.join(', ')}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -681,7 +714,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       onClick={() => {
                         setTab(id);
                         setSignInError(null);
+                        setSignInErrorCode(null);
                         setSignUpErrors({});
+                        setSignUpErrorCode(null);
                         setEmailExistsNotice(false);
                       }}
                       className={`relative min-h-[48px] text-sm font-medium transition-colors cursor-pointer ${
@@ -727,18 +762,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   noValidate
                   className="space-y-4"
                 >
-                  {/* Hidden anti-spam honeypot */}
-                  <input
-                    type="text"
-                    name="midad_company_ref"
-                    aria-hidden="true"
-                    tabIndex={-1}
-                    autoComplete="off"
-                    value={honeypot}
-                    onChange={(e) => setHoneypot(e.target.value)}
-                    className="sr-only"
-                  />
-
                   <div className="space-y-1.5">
                     <label
                       htmlFor="signin-email"
@@ -831,7 +854,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
                   <button
                     type="submit"
-                    disabled={!isConfigured || submitting || cooldownSec > 0}
+                    disabled={submitting || cooldownSec > 0}
                     className="w-full min-h-[50px] rounded-lg bg-[var(--midad-accent)] text-[var(--midad-on-accent)] text-sm font-medium hover:opacity-90 disabled:opacity-55 transition-opacity cursor-pointer"
                   >
                     {submitting ? 'جارٍ تسجيل الدخول...' : 'تسجيل الدخول'}
@@ -850,17 +873,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   noValidate
                   className="space-y-4"
                 >
-                  <input
-                    type="text"
-                    name="midad_company_ref"
-                    aria-hidden="true"
-                    tabIndex={-1}
-                    autoComplete="off"
-                    value={honeypot}
-                    onChange={(e) => setHoneypot(e.target.value)}
-                    className="sr-only"
-                  />
-
                   <div className="space-y-1.5">
                     <label
                       htmlFor="signup-name"
@@ -1139,7 +1151,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
                   <button
                     type="submit"
-                    disabled={!isConfigured || submitting || cooldownSec > 0}
+                    disabled={submitting || cooldownSec > 0}
                     className="w-full min-h-[50px] rounded-lg bg-[var(--midad-accent)] text-[var(--midad-on-accent)] text-sm font-medium hover:opacity-90 disabled:opacity-55 transition-opacity cursor-pointer"
                   >
                     {submitting ? 'جارٍ إنشاء الحساب...' : 'إنشاء حساب اختياري'}
@@ -1213,7 +1225,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   <div className="space-y-2.5 pt-1">
                     <button
                       type="submit"
-                      disabled={!isConfigured || submitting || cooldownSec > 0}
+                      disabled={submitting || cooldownSec > 0}
                       className="w-full min-h-[50px] rounded-lg bg-[var(--midad-accent)] text-[var(--midad-on-accent)] text-sm font-medium hover:opacity-90 disabled:opacity-55 transition-opacity cursor-pointer"
                     >
                       {submitting ? 'جارٍ الإرسال...' : 'إرسال رابط الاستعادة'}

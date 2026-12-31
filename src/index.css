@@ -177,6 +177,18 @@
     outline: 1.5px solid var(--midad-accent);
     outline-offset: 2px;
   }
+
+  /* Keep browser autofill harmonious across all 4 Midad themes */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill {
+    -webkit-text-fill-color: var(--midad-ink);
+    caret-color: var(--midad-ink);
+    -webkit-box-shadow: 0 0 0 1000px var(--midad-canvas) inset;
+    box-shadow: 0 0 0 1000px var(--midad-canvas) inset;
+    transition: background-color 5000s ease-in-out 0s;
+  }
 }
 
 /* Senior / Easy Reading Mode ("وضع القراءة المريحة / كبار السن") */

@@ -30,7 +30,11 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import {getFirebaseRuntime, isFirebaseConfigured} from '../../../config/firebase';
+import {
+  getFirebaseRuntime,
+  isFirebaseConfigured,
+  missingFirebaseConfigKeys,
+} from '../../../config/firebase';
 import {
   clearLocalSyncedData,
   deleteUserCloudData,
@@ -238,7 +242,8 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       if (!runtime) {
         return {
           ok: false,
-          messageAr: 'خدمة الحسابات السحابية غير مهيأة حالياً؛ يمكنك المتابعة كزائر.',
+          code: 'auth/firebase-not-configured',
+          messageAr: `تعذّر إنشاء الحساب لأن إعدادات Firebase غير مضافة في متغيرات البيئة على هذه النسخة (${missingFirebaseConfigKeys.join('، ')}).`,
         };
       }
 
@@ -324,7 +329,8 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       if (!runtime) {
         return {
           ok: false,
-          messageAr: 'خدمة الحسابات السحابية غير مهيأة حالياً؛ يمكنك المتابعة كزائر.',
+          code: 'auth/firebase-not-configured',
+          messageAr: `تعذّر تسجيل الدخول لأن إعدادات Firebase غير مضافة في متغيرات البيئة على هذه النسخة (${missingFirebaseConfigKeys.join('، ')}).`,
         };
       }
 
@@ -428,7 +434,8 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     if (!runtime) {
       return {
         ok: false,
-        messageAr: 'خدمة الحسابات السحابية غير مهيأة حالياً.',
+        code: 'auth/firebase-not-configured',
+        messageAr: `خدمة الحسابات السحابية غير مهيأة على هذه النسخة (${missingFirebaseConfigKeys.join('، ')}).`,
       };
     }
     const emailRes = validateEmail(email);

@@ -72,12 +72,14 @@ export interface FirebaseRuntime {
 
 const config = readFirebaseConfig();
 
-export const isFirebaseConfigured = Boolean(
-  config.apiKey &&
-    config.authDomain &&
-    config.projectId &&
-    config.appId
-);
+export const missingFirebaseConfigKeys: string[] = [
+  !config.apiKey ? 'VITE_FIREBASE_API_KEY' : '',
+  !config.authDomain ? 'VITE_FIREBASE_AUTH_DOMAIN' : '',
+  !config.projectId ? 'VITE_FIREBASE_PROJECT_ID' : '',
+  !config.appId ? 'VITE_FIREBASE_APP_ID' : '',
+].filter(Boolean);
+
+export const isFirebaseConfigured = missingFirebaseConfigKeys.length === 0;
 
 let cachedRuntime: FirebaseRuntime | null = null;
 let connectionCheckStarted = false;
@@ -92,7 +94,7 @@ export function getFirebaseRuntime(): FirebaseRuntime | null {
   if (!isFirebaseConfigured) {
     if (!missingConfigWarned && typeof console !== 'undefined') {
       missingConfigWarned = true;
-      console.warn('[Midad Firebase] Config incomplete; running in Guest-only mode.');
+      console.warn('[Midad Firebase] Missing config keys; running in Guest-only mode:', missingFirebaseConfigKeys);
     }
     return null;
   }

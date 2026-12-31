@@ -59,6 +59,7 @@ import {
 } from '../../services/dailyWirdService';
 import {computeWorshipCues, getArabicWeekdayName} from '../../services/worshipCues';
 import {SharedPostPrayerTasbih} from '../../features/adhkar';
+import {HomeSadaqahSection} from '../../features/sadaqah/components/HomeSadaqahSection';
 import {toArabicIndicDigits} from '../../utils/bidi';
 
 interface HomeSanctuaryProps {
@@ -75,6 +76,10 @@ interface HomeSanctuaryProps {
   onOpenPrayer: () => void;
   onOpenKhatma: () => void;
   onOpenDownloads: () => void;
+  onOpenSadaqah?: () => void;
+  onOpenSadaqahWall?: () => void;
+  onOpenSadaqahSubmit?: () => void;
+  onOpenSadaqahDuas?: () => void;
   onToast?: (msg: string) => void;
 }
 
@@ -101,6 +106,10 @@ export const HomeSanctuary: React.FC<HomeSanctuaryProps> = ({
   onOpenPrayer,
   onOpenKhatma,
   onOpenDownloads,
+  onOpenSadaqah,
+  onOpenSadaqahWall,
+  onOpenSadaqahSubmit,
+  onOpenSadaqahDuas,
   onToast,
 }) => {
   const greeting = getGentleGreeting();
@@ -598,6 +607,17 @@ export const HomeSanctuary: React.FC<HomeSanctuaryProps> = ({
           </p>
         </button>
       </section>
+
+      {/* Dignified Fair-Shuffled Sadaqah Jariyah Preview */}
+      {(onOpenSadaqahWall || onOpenSadaqah) && (
+        <HomeSadaqahSection
+          onOpenWall={onOpenSadaqahWall ?? onOpenSadaqah!}
+          onOpenSubmit={onOpenSadaqahSubmit ?? onOpenSadaqah!}
+          onOpenDuas={onOpenSadaqahDuas ?? onOpenSadaqah!}
+          onReadQuranPage={onContinueReading}
+          onToast={onToast}
+        />
+      )}
 
       {/* Anchor 6: Clean Quick-Jump Strip */}
       <section aria-label="انتقالات سريعة">

@@ -249,6 +249,62 @@
         "status",
         "createdAt"
       ]
+    },
+    "SadaqahSubmission": {
+      "title": "SadaqahSubmission",
+      "description": "Private moderated Sadaqah Jariyah memorial submission containing submitter identity strictly for admin review and owner status checks.",
+      "type": "object",
+      "properties": {
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "submittedByName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "submittedByEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "deceasedName": { "type": "string", "minLength": 5, "maxLength": 80 },
+        "deceasedGender": { "type": "string", "enum": ["male", "female"] },
+        "shortDua": { "type": "string", "maxLength": 120 },
+        "photoDataUrl": { "type": "string", "maxLength": 200000 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "consentConfirmed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": ["string", "null"], "format": "date-time" }
+      },
+      "required": [
+        "submittedByUid",
+        "submittedByName",
+        "submittedByEmail",
+        "deceasedName",
+        "deceasedGender",
+        "shortDua",
+        "photoDataUrl",
+        "photoUrl",
+        "consentConfirmed",
+        "status",
+        "reviewNote",
+        "createdAt",
+        "reviewedAt"
+      ]
+    },
+    "SadaqahPublicCard": {
+      "title": "SadaqahPublicCard",
+      "description": "Publicly readable approved memorial card containing zero submitter PII.",
+      "type": "object",
+      "properties": {
+        "deceasedName": { "type": "string", "minLength": 5, "maxLength": 80 },
+        "deceasedGender": { "type": "string", "enum": ["male", "female"] },
+        "shortDua": { "type": "string", "maxLength": 120 },
+        "photoDataUrl": { "type": "string", "maxLength": 200000 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "approvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "deceasedName",
+        "deceasedGender",
+        "shortDua",
+        "photoDataUrl",
+        "photoUrl",
+        "approvedAt"
+      ]
     }
   },
   "firestore": {
@@ -291,6 +347,14 @@
     "/feedback/{docId}": {
       "schema": { "$ref": "#/entities/FeedbackSubmission" },
       "description": "Write-only complaints and suggestions drop box; client reads, updates, and deletes are strictly forbidden."
+    },
+    "/sadaqah_submissions/{docId}": {
+      "schema": { "$ref": "#/entities/SadaqahSubmission" },
+      "description": "Private moderated memorial submissions readable only by their submitter or admin custom claim."
+    },
+    "/sadaqah_public/{docId}": {
+      "schema": { "$ref": "#/entities/SadaqahPublicCard" },
+      "description": "Approved public memorial wall containing zero submitter email or UID."
     }
   }
 }

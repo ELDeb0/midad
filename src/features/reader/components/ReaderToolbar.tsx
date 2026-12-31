@@ -1,5 +1,5 @@
 import React from 'react';
-import {BookOpenText, ChevronDown, Eye, Search} from 'lucide-react';
+import {BookOpenText, ChevronDown, Eye, Mic, Search} from 'lucide-react';
 import type {RiwayahId} from '../../../types';
 import {formatMushafNumber} from '../../../utils';
 import {estimatePageNavigationMeta} from '../utils/readerMath';
@@ -13,6 +13,7 @@ interface ReaderToolbarProps {
   onOpenQuickJump: () => void;
   onOpenSearch: () => void;
   onOpenReadingOptions: () => void;
+  onOpenVoiceEcho?: () => void;
   onToggleFocusMode: () => void;
 }
 
@@ -30,6 +31,7 @@ export const ReaderToolbar: React.FC<ReaderToolbarProps> = ({
   onOpenQuickJump,
   onOpenSearch,
   onOpenReadingOptions,
+  onOpenVoiceEcho,
   onToggleFocusMode,
 }) => {
   const meta = estimatePageNavigationMeta(pageNumber);
@@ -58,16 +60,28 @@ export const ReaderToolbar: React.FC<ReaderToolbarProps> = ({
           </span>
         </button>
 
-        {/* Left (RTL end): ONLY 3 calm icons — Search, Aa Reading Options, Focus */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Left (RTL end): Calm compact icons — Voice Echo, Search, Aa, Focus */}
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          {onOpenVoiceEcho && (
+            <button
+              type="button"
+              onClick={onOpenVoiceEcho}
+              aria-label="التلقين الصوتي لهذه الصفحة"
+              title="التلقين الصوتي"
+              className="w-10 h-10 sm:w-11 sm:h-11 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-accent hover:bg-[var(--midad-hover)] transition-colors cursor-pointer"
+            >
+              <Mic size={18} strokeWidth={1.45} />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenSearch}
             aria-label="البحث في القرآن"
             title="البحث في القرآن"
-            className="w-11 h-11 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-[var(--midad-hover)] transition-colors cursor-pointer"
+            className="w-10 h-10 sm:w-11 sm:h-11 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-[var(--midad-hover)] transition-colors cursor-pointer"
           >
-            <Search size={18} strokeWidth={1.5} />
+            <Search size={18} strokeWidth={1.45} />
           </button>
 
           <button
@@ -75,7 +89,7 @@ export const ReaderToolbar: React.FC<ReaderToolbarProps> = ({
             onClick={onOpenReadingOptions}
             aria-label="خيارات القراءة والخط والمظهر"
             title="خيارات القراءة"
-            className="min-w-[44px] h-11 px-2.5 inline-flex items-center justify-center rounded-md border border-hairline bg-sheet text-ink hover:bg-[var(--midad-hover)] transition-colors cursor-pointer font-serif text-sm font-semibold tracking-tight"
+            className="min-w-[40px] sm:min-w-[44px] h-10 sm:h-11 px-2 sm:px-2.5 inline-flex items-center justify-center rounded-md border border-hairline bg-sheet text-ink hover:bg-[var(--midad-hover)] transition-colors cursor-pointer font-serif text-sm font-semibold tracking-tight"
           >
             <span dir="ltr" className="bidi-ltr">Aa</span>
           </button>
@@ -85,9 +99,9 @@ export const ReaderToolbar: React.FC<ReaderToolbarProps> = ({
             onClick={onToggleFocusMode}
             aria-label="قراءة بدون شرائط"
             title="قراءة بدون شرائط"
-            className="w-11 h-11 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-[var(--midad-hover)] transition-colors cursor-pointer"
+            className="w-10 h-10 sm:w-11 sm:h-11 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-[var(--midad-hover)] transition-colors cursor-pointer"
           >
-            <Eye size={18} strokeWidth={1.5} />
+            <Eye size={18} strokeWidth={1.45} />
           </button>
         </div>
       </div>

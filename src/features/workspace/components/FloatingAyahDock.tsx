@@ -43,6 +43,7 @@ interface FloatingAyahDockProps {
   onStopLoop: () => void;
   onToggleRangeMode: () => void;
   onOpenHifzSheet?: () => void;
+  onOpenVoiceEcho?: () => void;
   onOpenShare: () => void;
   onDismiss: () => void;
 }
@@ -65,6 +66,7 @@ export const FloatingAyahDock: React.FC<FloatingAyahDockProps> = ({
   onStopLoop,
   onToggleRangeMode,
   onOpenHifzSheet,
+  onOpenVoiceEcho,
   onOpenShare,
   onDismiss,
 }) => {
@@ -287,6 +289,18 @@ export const FloatingAyahDock: React.FC<FloatingAyahDockProps> = ({
                 className="w-full min-h-[36px] text-xs rounded-md border border-[var(--midad-accent)]/40 text-accent hover:bg-accent-soft cursor-pointer transition-colors"
               >
                 إعدادات الربط والترديد والإخفاء...
+              </button>
+            )}
+            {onOpenVoiceEcho && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSubMenu('none');
+                  onOpenVoiceEcho();
+                }}
+                className="w-full min-h-[38px] text-xs rounded-md border border-hairline bg-canvas text-ink hover:border-[var(--midad-accent)]/50 hover:text-accent cursor-pointer transition-colors"
+              >
+                التلقين الصوتي من هذه الآية
               </button>
             )}
             {isPlayingRange && (

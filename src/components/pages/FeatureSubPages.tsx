@@ -7,7 +7,7 @@ import type {AyahRecord, TypographySettings} from '../../types';
 import {SubPageHeader} from '../layout/SubPageHeader';
 import {PWAInstallButton} from '../pwa/PWAInstallButton';
 import {OfflineDownloadManager} from '../../features/downloads';
-import {HifzRevisionPanel, MutashabihatModal} from '../../features/hifz';
+import {HifzHubPage, type HifzHubTabId} from '../../features/hifz';
 import {KhatmaPlannerPanel, ShareCardStudio} from '../../features/tools';
 import {ReciterPickerSheet} from '../../features/audio';
 import {AyahTimingCalibrator} from '../../features/audio/components/AyahTimingCalibrator';
@@ -44,33 +44,46 @@ export const KhatmaPage: React.FC<
 export const HifzPage: React.FC<
   BaseSubPageProps & {
     useArabicIndic: boolean;
+    initialMode?: HifzHubTabId;
+    initialSurah?: number;
+    initialAyah?: number;
+    initialPage?: number;
+    initialKhatmaLink?: boolean;
+    onChangeMode?: (mode: HifzHubTabId) => void;
     onOpenPage: (pageNumber: number, ayahKey?: string | null) => void;
+    onOpenKhatma?: () => void;
+    onGoHome?: () => void;
+    onToast?: (msg: string) => void;
   }
-> = ({useArabicIndic, onOpenPage, onBack}) => {
-  const [mutashabihatKey, setMutashabihatKey] = useState<string | null>(null);
-  return (
-    <div className="max-w-3xl mx-auto px-5 md:px-10 pb-bottom-stack space-y-6">
-      <SubPageHeader
-        title="مختبر الحفظ والمتشابهات"
-        subtitle="مراجعة متباعدة وتكرار ومقارنة الآيات المتشابهة"
-        onBack={onBack}
-      />
-      <div className="pt-2">
-        <HifzRevisionPanel
-          useArabicIndic={useArabicIndic}
-          onOpenPage={onOpenPage}
-          onOpenMutashabihat={setMutashabihatKey}
-        />
-      </div>
-      <MutashabihatModal
-        ayahKey={mutashabihatKey}
-        useArabicIndic={useArabicIndic}
-        onJumpToPage={(pg, key) => onOpenPage(pg, key)}
-        onClose={() => setMutashabihatKey(null)}
-      />
-    </div>
-  );
-};
+> = ({
+  useArabicIndic,
+  initialMode,
+  initialSurah,
+  initialAyah,
+  initialPage,
+  initialKhatmaLink,
+  onChangeMode,
+  onOpenPage,
+  onOpenKhatma,
+  onGoHome,
+  onBack,
+  onToast,
+}) => (
+  <HifzHubPage
+    initialMode={initialMode}
+    initialSurah={initialSurah}
+    initialAyah={initialAyah}
+    initialPage={initialPage}
+    initialKhatmaLink={initialKhatmaLink}
+    useArabicIndic={useArabicIndic}
+    onChangeMode={onChangeMode}
+    onOpenPage={onOpenPage}
+    onOpenKhatma={onOpenKhatma}
+    onGoHome={onGoHome}
+    onBack={onBack}
+    onToast={onToast}
+  />
+);
 
 export const RecitersPage: React.FC<
   BaseSubPageProps & {

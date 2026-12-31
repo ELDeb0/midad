@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {AnimatePresence, motion} from 'framer-motion';
-import {BookOpen, Check, ChevronDown, Columns2, Download, Palette, Repeat, Sun, X} from 'lucide-react';
+import {BookOpen, Check, ChevronDown, Columns2, Download, Mic, Palette, Repeat, Sun, X} from 'lucide-react';
 import {THEME_LIST} from '../../../theme/tokens';
 import {getPageMeta, getPagesForJuz} from '../../../data/pageMeta';
 import {quranRepository} from '../../../services';
@@ -29,6 +29,8 @@ interface ReadingOptionsSheetProps {
   onToggleAutoTurnPage: () => void;
   onChangeSwipeDirection?: (dir: SwipeDirection) => void;
   onOpenHifz: () => void;
+  onOpenVoiceEcho?: () => void;
+  onOpenBlankReveal?: () => void;
   onOpenTajweedLegend: () => void;
   onClose: () => void;
   currentPage?: number;
@@ -67,6 +69,8 @@ export const ReadingOptionsSheet: React.FC<ReadingOptionsSheetProps> = ({
   onToggleAutoTurnPage,
   onChangeSwipeDirection,
   onOpenHifz,
+  onOpenVoiceEcho,
+  onOpenBlankReveal,
   onOpenTajweedLegend,
   onClose,
   currentPage = 1,
@@ -412,6 +416,44 @@ export const ReadingOptionsSheet: React.FC<ReadingOptionsSheetProps> = ({
                     فتح
                   </button>
                 </div>
+
+                {onOpenVoiceEcho && (
+                  <div className="py-3.5 flex items-center justify-between gap-3">
+                    <span className="text-xs text-ink inline-flex items-center gap-2">
+                      <Mic size={14} strokeWidth={1.5} className="text-accent" />
+                      <span>بدء التلقين الصوتي لهذه الصفحة</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenVoiceEcho();
+                      }}
+                      className="px-3.5 min-h-[36px] text-xs rounded-md border border-[var(--midad-accent)]/50 bg-accent-soft text-accent font-medium cursor-pointer"
+                    >
+                      ابدأ
+                    </button>
+                  </div>
+                )}
+
+                {onOpenBlankReveal && (
+                  <div className="py-3.5 flex items-center justify-between gap-3">
+                    <span className="text-xs text-ink inline-flex items-center gap-2">
+                      <Repeat size={14} strokeWidth={1.5} className="text-accent" />
+                      <span>تسميع هذه الصفحة خالية بالصوت</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenBlankReveal();
+                      }}
+                      className="px-3.5 min-h-[36px] text-xs rounded-md border border-hairline-strong text-ink hover:bg-[var(--midad-hover)] cursor-pointer"
+                    >
+                      ابدأ
+                    </button>
+                  </div>
+                )}
 
                 {/* Proactive offline caching for current Juz */}
                 <div className="py-3.5 flex items-center justify-between gap-3">

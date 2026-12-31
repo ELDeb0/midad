@@ -138,6 +138,12 @@ interface MidadStoreState {
   adhkarCategoryId: string | null;
   authTab: AccountTabId | undefined;
   authRedirect: string | undefined;
+  sadaqahTab: 'duas' | 'wall';
+  hifzMode: 'echo' | 'reveal' | 'revision' | 'mutashabihat' | undefined;
+  hifzSurah: number | undefined;
+  hifzAyah: number | undefined;
+  hifzPage: number | undefined;
+  hifzKhatmaLink: boolean;
   feedbackContext: FeedbackContextInfo | null;
   shareTarget: {surah: number; ayah: number} | null;
   railExpanded: boolean;
@@ -246,6 +252,12 @@ export const useMidadStore = create<MidadStoreState>((set, get) => ({
   adhkarCategoryId: initialRoute.adhkarCategoryId ?? null,
   authTab: initialRoute.authTab,
   authRedirect: initialRoute.view === 'account' ? initialRoute.redirect : undefined,
+  sadaqahTab: initialRoute.view === 'sadaqah' && initialRoute.sadaqahTab ? initialRoute.sadaqahTab : 'duas',
+  hifzMode: initialRoute.view === 'hifz' ? initialRoute.hifzMode : undefined,
+  hifzSurah: initialRoute.view === 'hifz' ? initialRoute.surah : undefined,
+  hifzAyah: initialRoute.view === 'hifz' ? initialRoute.ayah : undefined,
+  hifzPage: initialRoute.view === 'hifz' ? initialRoute.page : undefined,
+  hifzKhatmaLink: initialRoute.view === 'hifz' ? Boolean(initialRoute.hifzKhatmaLink) : false,
   feedbackContext:
     initialRoute.view === 'feedback'
       ? resolveFeedbackContextInfo(
@@ -297,6 +309,17 @@ export const useMidadStore = create<MidadStoreState>((set, get) => ({
         adhkarCategoryId: route.view === 'adhkar' ? route.adhkarCategoryId ?? null : state.adhkarCategoryId,
         authTab: route.view === 'account' ? route.authTab : state.authTab,
         authRedirect: route.view === 'account' ? route.redirect : undefined,
+        sadaqahTab:
+          route.view === 'sadaqah' && route.sadaqahTab
+            ? route.sadaqahTab
+            : route.view === 'sadaqah'
+              ? state.sadaqahTab
+              : state.sadaqahTab,
+        hifzMode: route.view === 'hifz' ? route.hifzMode : state.hifzMode,
+        hifzSurah: route.view === 'hifz' ? route.surah : undefined,
+        hifzAyah: route.view === 'hifz' ? route.ayah : undefined,
+        hifzPage: route.view === 'hifz' ? route.page : undefined,
+        hifzKhatmaLink: route.view === 'hifz' ? Boolean(route.hifzKhatmaLink) : false,
         feedbackContext:
           route.view === 'feedback'
             ? resolveFeedbackContextInfo(

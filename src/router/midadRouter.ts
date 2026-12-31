@@ -19,6 +19,9 @@ export interface ParsedRoute {
   redirect?: string;
   feedbackRef?: string;
   feedbackLabelAr?: string;
+  sadaqahTab?: 'duas' | 'wall';
+  hifzMode?: 'echo' | 'reveal' | 'revision' | 'mutashabihat';
+  hifzKhatmaLink?: boolean;
 }
 
 /**
@@ -124,7 +127,29 @@ export function parseRoute(pathname: string, search = ''): ParsedRoute {
   if (cleanPath === '/downloads') return {view: 'downloads'};
   if (cleanPath === '/more') return {view: 'more'};
   if (cleanPath === '/khatma') return {view: 'khatma'};
-  if (cleanPath === '/hifz') return {view: 'hifz'};
+  if (cleanPath === '/hifz') {
+    const rawMode = (params.get('mode') ?? '').toLowerCase();
+    const hifzMode: ParsedRoute['hifzMode'] =
+      rawMode === 'echo' || rawMode === 'reveal' || rawMode === 'revision' || rawMode === 'mutashabihat'
+        ? rawMode
+        : undefined;
+    const rawPage = Number(params.get('page'));
+    const rawSurah = Number(params.get('surah'));
+    const rawAyah = Number(params.get('ayah'));
+    const res: ParsedRoute = {view: 'hifz'};
+    if (hifzMode) res.hifzMode = hifzMode;
+    if (params.get('khatma') === '1') res.hifzKhatmaLink = true;
+    if (Number.isInteger(rawPage) && rawPage >= 1 && rawPage <= 604) {
+      res.page = rawPage;
+    } else if (Number.isInteger(rawSurah) && rawSurah >= 1 && rawSurah <= 114) {
+      res.surah = rawSurah;
+      const meta = getSurahMeta(rawSurah);
+      if (meta && Number.isInteger(rawAyah) && rawAyah >= 1 && rawAyah <= meta.ayahCount) {
+        res.ayah = rawAyah;
+      }
+    }
+    return res;
+  }
   if (cleanPath === '/reciters') return {view: 'reciters'};
   if (cleanPath === '/notes') return {view: 'notes'};
   if (cleanPath === '/share') {
@@ -160,6 +185,14 @@ export function parseRoute(pathname: string, search = ''): ParsedRoute {
         ? rawRef.slice(0, 120)
         : undefined;
     return safeRef ? {view: 'feedback', feedbackRef: safeRef} : {view: 'feedback'};
+  }
+  if (cleanPath === '/sadaqah/submit') return {view: 'sadaqahSubmit'};
+  if (cleanPath === '/sadaqah/review') return {view: 'sadaqahReview'};
+  if (cleanPath === '/sadaqah') {
+    const rawTab = (params.get('tab') ?? '').toLowerCase();
+    const sadaqahTab: 'duas' | 'wall' | undefined =
+      rawTab === 'wall' ? 'wall' : rawTab === 'duas' ? 'duas' : undefined;
+    return sadaqahTab ? {view: 'sadaqah', sadaqahTab} : {view: 'sadaqah'};
   }
 
   if (cleanPath === '/settings') {
@@ -209,8 +242,19 @@ export function buildRoutePath(route: ParsedRoute): string {
       return '/more';
     case 'khatma':
       return '/khatma';
-    case 'hifz':
-      return '/hifz';
+    case 'hifz': {
+      const params = new URLSearchParams();
+      if (route.hifzMode) params.set('mode', route.hifzMode);
+      if (route.hifzKhatmaLink) params.set('khatma', '1');
+      if (route.page && route.page >= 1 && route.page <= 604) {
+        params.set('page', String(route.page));
+      } else if (route.surah && route.surah >= 1 && route.surah <= 114) {
+        params.set('surah', String(route.surah));
+        if (route.ayah && route.ayah >= 1) params.set('ayah', String(route.ayah));
+      }
+      const qs = params.toString();
+      return qs ? `/hifz?${qs}` : '/hifz';
+    }
     case 'reciters':
       return '/reciters';
     case 'notes':
@@ -252,6 +296,12 @@ export function buildRoutePath(route: ParsedRoute): string {
         return `/feedback?ref=${encodeURIComponent(route.feedbackRef)}`;
       }
       return '/feedback';
+    case 'sadaqah':
+      return route.sadaqahTab === 'wall' ? '/sadaqah?tab=wall' : '/sadaqah';
+    case 'sadaqahSubmit':
+      return '/sadaqah/submit';
+    case 'sadaqahReview':
+      return '/sadaqah/review';
     case 'settings':
       if (route.settingsSection && route.settingsSection !== 'all') {
         return `/settings?section=${route.settingsSection}`;
@@ -312,6 +362,12 @@ export function getViewTitleAr(view: AppView, settingsSection?: SettingsSectionI
       return 'تأكيد إجراء الحساب';
     case 'feedback':
       return 'صندوق الشكاوى والاقتراحات';
+    case 'sadaqah':
+      return 'الصدقة الجارية ودعاء الميت';
+    case 'sadaqahSubmit':
+      return 'إضافة شخص متوفى';
+    case 'sadaqahReview':
+      return 'مراجعة طلبات الصدقة الجارية';
     case 'settings':
       if (settingsSection === 'appearance') return 'الخطوط والمظهر';
       if (settingsSection === 'storage') return 'حالة الأوفلاين والنسخ الاحتياطي';

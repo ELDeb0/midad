@@ -59,6 +59,9 @@ export interface KhatmaPlanRecord {
   dailyTargetPages?: number;
   targetEndDate?: number;
   dailyLog?: Record<string, number>; // "YYYY-MM-DD" => pages read
+  voiceCompletedAyahKeys?: string[]; // ayahs already counted via Voice Echo/Reveal (no double-count)
+  voiceCompletedPages?: number[]; // pages already committed via Voice Echo/Reveal (no double-count)
+  voiceResumeAyahKey?: string; // last voice checkpoint inside this Khatma
   reminderEnabled?: boolean;
   reminderTime?: string; // "HH:MM"
   startedAt: number;

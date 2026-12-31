@@ -16,6 +16,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isAdmin() {
+      return request.auth != null && request.auth.token.admin == true;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -286,6 +290,97 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidSadaqahImageFields(data) {
+      return data.photoDataUrl is string
+        && data.photoDataUrl.size() <= 200000
+        && data.photoUrl is string
+        && data.photoUrl.size() <= 500
+        && (
+          (data.photoDataUrl.size() > 0 && data.photoDataUrl.matches('^data:image/(webp|jpeg);base64,[A-Za-z0-9+/=]+$') && data.photoUrl == '')
+          || (data.photoUrl.size() > 0 && data.photoUrl.matches('^https://.*') && data.photoDataUrl == '')
+        );
+    }
+
+    function isValidSadaqahSubmissionCreate(data) {
+      return data.keys().hasAll([
+          'submittedByUid', 'submittedByName', 'submittedByEmail',
+          'deceasedName', 'deceasedGender', 'shortDua',
+          'photoDataUrl', 'photoUrl', 'consentConfirmed',
+          'status', 'reviewNote', 'createdAt', 'reviewedAt'
+        ])
+        && data.keys().hasOnly([
+          'submittedByUid', 'submittedByName', 'submittedByEmail',
+          'deceasedName', 'deceasedGender', 'shortDua',
+          'photoDataUrl', 'photoUrl', 'consentConfirmed',
+          'status', 'reviewNote', 'createdAt', 'reviewedAt'
+        ])
+        && data.submittedByUid is string
+        && data.submittedByUid == request.auth.uid
+        && data.submittedByName is string
+        && data.submittedByName.size() >= 2
+        && data.submittedByName.size() <= 80
+        && data.submittedByEmail is string
+        && data.submittedByEmail.size() >= 3
+        && data.submittedByEmail.size() <= 120
+        && request.auth.token.email is string
+        && data.submittedByEmail == request.auth.token.email
+        && data.deceasedName is string
+        && data.deceasedName.size() >= 5
+        && data.deceasedName.size() <= 80
+        && data.deceasedGender in ['male', 'female']
+        && data.shortDua is string
+        && data.shortDua.size() <= 120
+        && isValidSadaqahImageFields(data)
+        && data.consentConfirmed == true
+        && data.status == 'pending'
+        && data.reviewNote == ''
+        && data.createdAt == request.time
+        && data.reviewedAt == null;
+    }
+
+    function isValidSadaqahSubmissionUpdate(data) {
+      return data.keys().hasOnly([
+          'submittedByUid', 'submittedByName', 'submittedByEmail',
+          'deceasedName', 'deceasedGender', 'shortDua',
+          'photoDataUrl', 'photoUrl', 'consentConfirmed',
+          'status', 'reviewNote', 'createdAt', 'reviewedAt'
+        ])
+        && data.submittedByUid == existing().submittedByUid
+        && data.submittedByName == existing().submittedByName
+        && data.submittedByEmail == existing().submittedByEmail
+        && data.deceasedName == existing().deceasedName
+        && data.deceasedGender == existing().deceasedGender
+        && data.shortDua == existing().shortDua
+        && data.photoDataUrl == existing().photoDataUrl
+        && data.photoUrl == existing().photoUrl
+        && data.consentConfirmed == existing().consentConfirmed
+        && data.createdAt == existing().createdAt
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.reviewNote is string
+        && data.reviewNote.size() <= 300
+        && data.reviewedAt == request.time
+        && data.diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'reviewedAt']);
+    }
+
+    function isValidSadaqahPublicDoc(data) {
+      return data.keys().hasAll([
+          'deceasedName', 'deceasedGender', 'shortDua',
+          'photoDataUrl', 'photoUrl', 'approvedAt'
+        ])
+        && data.keys().hasOnly([
+          'deceasedName', 'deceasedGender', 'shortDua',
+          'photoDataUrl', 'photoUrl', 'approvedAt'
+        ])
+        && data.deceasedName is string
+        && data.deceasedName.size() >= 5
+        && data.deceasedName.size() <= 80
+        && data.deceasedGender in ['male', 'female']
+        && data.shortDua is string
+        && data.shortDua.size() <= 120
+        && isValidSadaqahImageFields(data)
+        && data.approvedAt == request.time;
+    }
+
     // --- User profile (PII strictly owner-only, zero privilege escalation) ---
     match /users/{uid} {
       allow get: if isOwner(uid) && isValidId(uid);
@@ -385,6 +480,21 @@ service cloud.firestore {
 
       // Signed-in user only + exact token claims & strict schema validation:
       allow create: if isSignedIn() && isValidId(docId) && isValidFeedbackDoc(incoming());
+    }
+
+    // --- Private moderated Sadaqah Jariyah submissions ---
+    match /sadaqah_submissions/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.submittedByUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(docId) && isValidSadaqahSubmissionCreate(incoming());
+      allow update: if isAdmin() && isValidId(docId) && isValidSadaqahSubmissionUpdate(incoming());
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.submittedByUid == request.auth.uid);
+    }
+
+    // --- Publicly readable approved memorials (ZERO submitter PII) ---
+    match /sadaqah_public/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidId(docId) && isValidSadaqahPublicDoc(incoming());
+      allow delete: if isAdmin() && isValidId(docId);
     }
   }
 }

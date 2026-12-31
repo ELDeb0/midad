@@ -97,6 +97,21 @@ const FeedbackPage = lazy(() =>
     default: m.FeedbackPage,
   }))
 );
+const SadaqahPage = lazy(() =>
+  import('./features/sadaqah/SadaqahPage').then((m) => ({
+    default: m.SadaqahPage,
+  }))
+);
+const SadaqahSubmitPage = lazy(() =>
+  import('./features/sadaqah/SadaqahSubmitPage').then((m) => ({
+    default: m.SadaqahSubmitPage,
+  }))
+);
+const SadaqahReviewPage = lazy(() =>
+  import('./features/sadaqah/SadaqahReviewPage').then((m) => ({
+    default: m.SadaqahReviewPage,
+  }))
+);
 
 function ParchmentViewSkeleton() {
   return (
@@ -124,6 +139,12 @@ function MidadAppShell() {
     indexTab,
     settingsSection,
     adhkarCategoryId,
+    sadaqahTab,
+    hifzMode,
+    hifzSurah,
+    hifzAyah,
+    hifzPage,
+    hifzKhatmaLink,
     authTab,
     authRedirect,
     feedbackContext,
@@ -486,7 +507,10 @@ function MidadAppShell() {
     activeView === 'account' ||
     activeView === 'forgotPassword' ||
     activeView === 'authAction' ||
-    activeView === 'feedback';
+    activeView === 'feedback' ||
+    activeView === 'sadaqah' ||
+    activeView === 'sadaqahSubmit' ||
+    activeView === 'sadaqahReview';
 
   const isMobileStudySheetBlocking = activeView === 'reader' && inspectorOpen && isBelowLg;
   const hideBottomDockForModal = isFocusActive || audioSanctuaryOpen || isMobileStudySheetBlocking;
@@ -591,6 +615,11 @@ function MidadAppShell() {
                   onOpenPrayer={() => navigate({view: 'prayer'})}
                   onOpenKhatma={() => navigate({view: 'khatma'})}
                   onOpenDownloads={() => navigate({view: 'downloads'})}
+                  onOpenSadaqah={() => navigate({view: 'sadaqah'})}
+                  onOpenSadaqahWall={() => navigate({view: 'sadaqah', sadaqahTab: 'wall'})}
+                  onOpenSadaqahSubmit={() => navigate({view: 'sadaqahSubmit'})}
+                  onOpenSadaqahDuas={() => navigate({view: 'sadaqah', sadaqahTab: 'duas'})}
+                  onToast={showToast}
                 />
               )}
 
@@ -651,6 +680,12 @@ function MidadAppShell() {
                   audioSanctuaryOpen={audioSanctuaryOpen}
                   onReaderProgressChange={setReaderProgressPct}
                   onReturnToPlaybackChange={handleReturnToPlaybackChange}
+                  onOpenVoiceEcho={(surah, ayah) =>
+                    navigate({view: 'hifz', hifzMode: 'echo', surah, ayah})
+                  }
+                  onOpenBlankReveal={(page) =>
+                    navigate({view: 'hifz', hifzMode: 'reveal', page})
+                  }
                 />
               )}
 
@@ -688,8 +723,17 @@ function MidadAppShell() {
                 <Suspense fallback={<ParchmentViewSkeleton />}>
                   <HifzPage
                     useArabicIndic={settings.typography.useArabicIndicNumerals}
+                    initialMode={hifzMode}
+                    initialSurah={hifzSurah}
+                    initialAyah={hifzAyah}
+                    initialPage={hifzPage}
+                    initialKhatmaLink={hifzKhatmaLink}
+                    onChangeMode={(mode) => navigate({view: 'hifz', hifzMode: mode}, true)}
                     onOpenPage={(pg, ayahKey) => goToPage(pg, ayahKey ?? null, false)}
+                    onOpenKhatma={() => navigate({view: 'khatma'})}
+                    onGoHome={() => navigate({view: 'home'})}
                     onBack={handleBackToMore}
+                    onToast={showToast}
                   />
                 </Suspense>
               )}
@@ -770,6 +814,7 @@ function MidadAppShell() {
                     onSelectCategory={(categoryId) =>
                       navigate(categoryId ? {view: 'adhkar', adhkarCategoryId: categoryId} : {view: 'adhkar'})
                     }
+                    onOpenSadaqah={() => navigate({view: 'sadaqah'})}
                     onToast={showToast}
                   />
                 </Suspense>
@@ -856,6 +901,47 @@ function MidadAppShell() {
                         ...(redirect ? {redirect} : {}),
                       })
                     }
+                  />
+                </Suspense>
+              )}
+              {activeView === 'sadaqah' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <SadaqahPage
+                    initialTab={sadaqahTab}
+                    useArabicIndic={settings.typography.useArabicIndicNumerals}
+                    onChangeTab={(tab) => navigate({view: 'sadaqah', sadaqahTab: tab}, true)}
+                    onOpenSubmit={() => navigate({view: 'sadaqahSubmit'})}
+                    onReadQuranPage={() =>
+                      navigate({view: 'reader', page: lastRead.pageNumber || 1})
+                    }
+                    onBack={handleBackToMore}
+                    onToast={showToast}
+                  />
+                </Suspense>
+              )}
+              {activeView === 'sadaqahSubmit' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <SadaqahSubmitPage
+                    useArabicIndic={settings.typography.useArabicIndicNumerals}
+                    onBack={() => navigate({view: 'sadaqah', sadaqahTab: 'wall'})}
+                    onBackToWall={() => navigate({view: 'sadaqah', sadaqahTab: 'wall'})}
+                    onNavigateToAccount={(tab, redirect) =>
+                      navigate({
+                        view: 'account',
+                        authTab: tab,
+                        ...(redirect ? {redirect} : {}),
+                      })
+                    }
+                    onToast={showToast}
+                  />
+                </Suspense>
+              )}
+              {activeView === 'sadaqahReview' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <SadaqahReviewPage
+                    onBack={handleBackToMore}
+                    onGoHome={() => navigate({view: 'home'})}
+                    onToast={showToast}
                   />
                 </Suspense>
               )}

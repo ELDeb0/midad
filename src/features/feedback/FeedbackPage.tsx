@@ -544,7 +544,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({
                 </p>
                 <p
                   dir="ltr"
-                  className="bidi-ltr text-left text-xs text-ink-muted font-mono-tabular truncate"
+                  className="bidi-ltr text-right text-xs text-ink-muted font-mono-tabular truncate"
                 >
                   {accountPreview.contactEmail}
                 </p>

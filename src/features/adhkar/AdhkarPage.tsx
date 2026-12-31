@@ -47,6 +47,7 @@ export interface AdhkarPageProps {
   initialCategoryId?: AdhkarCategoryId | null;
   recommendedCategoryId?: AdhkarCategoryId | null;
   onSelectCategory: (categoryId: AdhkarCategoryId | null) => void;
+  onOpenSadaqah?: () => void;
   onToast?: (msg: string, action?: AdhkarToastAction) => void;
 }
 
@@ -148,6 +149,7 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
   initialCategoryId = null,
   recommendedCategoryId = null,
   onSelectCategory,
+  onOpenSadaqah,
   onToast,
 }) => {
   const [selectedId, setSelectedId] = useState<AdhkarCategoryId | null>(
@@ -1239,6 +1241,33 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
               {extraCats.map(renderCategoryCard)}
             </div>
           </section>
+
+          {onOpenSadaqah && (
+            <section aria-label="الصدقة الجارية ودعاء الميت" className="pt-2">
+              <button
+                type="button"
+                onClick={onOpenSadaqah}
+                className="flex min-h-[60px] w-full items-center justify-between gap-4 rounded-2xl border border-hairline bg-sheet/70 px-4 py-3.5 text-right transition-colors hover:border-hairline-strong hover:bg-sheet cursor-pointer"
+              >
+                <div className="flex min-w-0 items-center gap-3.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft/60 text-accent">
+                    <HeartHandshake className="h-[17px] w-[17px]" strokeWidth={1.45} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-medium text-ink">الصدقة الجارية ودعاء الميت</p>
+                    <p className="mt-0.5 text-[12px] leading-relaxed text-ink-muted">
+                      أدعية مأثورة للمتوفى وبطاقات الدعاء بالرحمة المراجَعة.
+                    </p>
+                  </div>
+                </div>
+                <ChevronLeft
+                  className="h-4 w-4 shrink-0 text-ink-muted"
+                  strokeWidth={1.45}
+                  aria-hidden="true"
+                />
+              </button>
+            </section>
+          )}
         </div>
       )}
     </div>

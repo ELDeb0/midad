@@ -20,6 +20,22 @@ describe('midadRouter', () => {
     });
     assert.deepEqual(parseRoute('/khatma'), {view: 'khatma'});
     assert.deepEqual(parseRoute('/hifz'), {view: 'hifz'});
+    assert.deepEqual(parseRoute('/hifz', '?mode=echo&surah=112&ayah=1'), {
+      view: 'hifz',
+      hifzMode: 'echo',
+      surah: 112,
+      ayah: 1,
+    });
+    assert.deepEqual(parseRoute('/hifz', '?mode=reveal&page=604'), {
+      view: 'hifz',
+      hifzMode: 'reveal',
+      page: 604,
+    });
+    assert.deepEqual(parseRoute('/hifz', '?mode=echo&khatma=1'), {
+      view: 'hifz',
+      hifzMode: 'echo',
+      hifzKhatmaLink: true,
+    });
     assert.deepEqual(parseRoute('/reciters'), {view: 'reciters'});
     assert.deepEqual(parseRoute('/notes'), {view: 'notes'});
     assert.deepEqual(parseRoute('/share'), {view: 'share'});
@@ -44,6 +60,16 @@ describe('midadRouter', () => {
     assert.equal(sanitizeSafeInternalRedirect('//evil.com'), undefined);
     assert.equal(sanitizeSafeInternalRedirect('javascript:alert(1)'), undefined);
     assert.equal(sanitizeSafeInternalRedirect('/feedback'), '/feedback');
+    assert.equal(sanitizeSafeInternalRedirect('/sadaqah/submit'), '/sadaqah/submit');
+    assert.deepEqual(parseRoute('/sadaqah'), {view: 'sadaqah'});
+    assert.deepEqual(parseRoute('/sadaqah', '?tab=wall'), {view: 'sadaqah', sadaqahTab: 'wall'});
+    assert.deepEqual(parseRoute('/sadaqah/submit'), {view: 'sadaqahSubmit'});
+    assert.deepEqual(parseRoute('/sadaqah/review'), {view: 'sadaqahReview'});
+    assert.deepEqual(parseRoute('/account', '?tab=login&redirect=/sadaqah/submit'), {
+      view: 'account',
+      authTab: 'signin',
+      redirect: '/sadaqah/submit',
+    });
     assert.deepEqual(parseRoute('/forgot-password'), {view: 'forgotPassword'});
     assert.deepEqual(parseRoute('/auth/action', '?mode=verifyEmail&oobCode=123'), {
       view: 'authAction',
@@ -81,6 +107,14 @@ describe('midadRouter', () => {
       '/account?tab=signup&redirect=/feedback'
     );
     assert.equal(buildRoutePath({view: 'forgotPassword'}), '/forgot-password');
+    assert.equal(buildRoutePath({view: 'sadaqah'}), '/sadaqah');
+    assert.equal(buildRoutePath({view: 'sadaqah', sadaqahTab: 'wall'}), '/sadaqah?tab=wall');
+    assert.equal(buildRoutePath({view: 'sadaqahSubmit'}), '/sadaqah/submit');
+    assert.equal(buildRoutePath({view: 'sadaqahReview'}), '/sadaqah/review');
+    assert.equal(
+      buildRoutePath({view: 'account', authTab: 'signup', redirect: '/sadaqah/submit'}),
+      '/account?tab=signup&redirect=/sadaqah/submit'
+    );
     assert.equal(buildRoutePath({view: 'authAction'}), '/auth/action');
     assert.equal(
       buildRoutePath({view: 'index', indexTab: 'bookmarks'}),
@@ -89,6 +123,18 @@ describe('midadRouter', () => {
     assert.equal(
       buildRoutePath({view: 'settings', settingsSection: 'sources'}),
       '/settings?section=sources'
+    );
+    assert.equal(
+      buildRoutePath({view: 'hifz', hifzMode: 'echo', surah: 112, ayah: 1}),
+      '/hifz?mode=echo&surah=112&ayah=1'
+    );
+    assert.equal(
+      buildRoutePath({view: 'hifz', hifzMode: 'reveal', page: 604}),
+      '/hifz?mode=reveal&page=604'
+    );
+    assert.equal(
+      buildRoutePath({view: 'hifz', hifzMode: 'echo', hifzKhatmaLink: true}),
+      '/hifz?mode=echo&khatma=1'
     );
   });
 

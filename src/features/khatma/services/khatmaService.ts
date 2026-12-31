@@ -7,6 +7,10 @@ import {
   redistributePlanGently,
   type CreateKhatmaInput,
 } from '../utils/khatmaMath';
+import {
+  applyVoiceAyahToKhatmaPlan,
+  type VoiceKhatmaCompletionResult,
+} from '../utils/khatmaVoiceSync';
 
 export interface ReminderSupportResult {
   granted: boolean;
@@ -107,6 +111,31 @@ export const khatmaService = {
       updatedAt: Date.now(),
     });
     return {granted, supported, messageAr};
+  },
+
+  async listPlans(): Promise<KhatmaPlanRecord[]> {
+    const all = await db.khatmaPlans.toArray();
+    return all.sort((a, b) => Number(b.isActive) - Number(a.isActive) || b.updatedAt - a.updatedAt);
+  },
+
+  async recordVoiceAyahCompleted(
+    planId: string,
+    input: {
+      ayahKey: string;
+      pageNumber: number;
+      isLastAyahOfPage: boolean;
+      nextAyahKey?: string;
+    }
+  ): Promise<VoiceKhatmaCompletionResult | null> {
+    return db.transaction('rw', db.khatmaPlans, async () => {
+      const plan = await db.khatmaPlans.get(planId);
+      if (!plan) return null;
+      const result = applyVoiceAyahToKhatmaPlan(plan, input);
+      if (result.newlyCountedAyah || result.newlyCompletedPage || result.updatedPlan.voiceResumeAyahKey !== plan.voiceResumeAyahKey) {
+        await db.khatmaPlans.put(result.updatedPlan);
+      }
+      return result;
+    });
   },
 
   async deletePlan(id: string): Promise<void> {

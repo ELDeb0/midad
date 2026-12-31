@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ChevronLeft, ChevronRight, SlidersHorizontal} from 'lucide-react';
 import {AnimatePresence, motion} from 'framer-motion';
 import {
@@ -116,6 +116,8 @@ interface MushafReaderEngineProps {
   onReturnToPlaybackChange?: (
     payload: {ayahKey: string; pageNumber: number; label: string; onJump: () => void} | null
   ) => void;
+  onOpenVoiceEcho?: (surah: number, ayah: number) => void;
+  onOpenBlankReveal?: (pageNumber: number) => void;
 }
 
 interface PageBundle {
@@ -180,6 +182,8 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
   audioSanctuaryOpen = false,
   onReaderProgressChange,
   onReturnToPlaybackChange,
+  onOpenVoiceEcho,
+  onOpenBlankReveal,
 }) => {
   const [bundles, setBundles] = useState<Record<number, PageBundle>>({});
   const [translations, setTranslations] = useState<Record<string, string>>({});
@@ -886,13 +890,31 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
     });
   }, [offPageAyahKey, offPageNumber, typography.useArabicIndicNumerals]);
 
+  const handleOpenPageVoiceEcho = useMemo(() => {
+    if (!onOpenVoiceEcho) return undefined;
+    return () => {
+      const targetKey = selectedAyahKey ?? visibleOrderedKeys[0] ?? currentBundle.ayahs[0]?.ayahKey;
+      if (targetKey) {
+        const [sStr, aStr] = targetKey.split(':');
+        const s = Number(sStr);
+        const a = Number(aStr);
+        if (s && a) {
+          onOpenVoiceEcho(s, a);
+          return;
+        }
+      }
+      const pMeta = getPageMeta(pageNumber);
+      onOpenVoiceEcho(pMeta.primarySurahNumber, 1);
+    };
+  }, [onOpenVoiceEcho, selectedAyahKey, visibleOrderedKeys, currentBundle.ayahs, pageNumber]);
+
   return (
     <div
       className={`mx-auto px-4 md:px-8 transition-all duration-[260ms] ${
         effectiveSpread ? 'max-w-[1380px]' : readingMode === 'verse' ? 'max-w-3xl' : 'max-w-4xl'
       } ${focusMode ? 'pt-6 md:pt-8 pb-12' : 'pt-5 md:pt-8 pb-bottom-stack'}`}
     >
-      {/* Calm 3-cluster Reader top bar (fades cleanly in 260ms during Focus Mode) */}
+      {/* Calm Reader top bar (fades cleanly in 260ms during Focus Mode) */}
       <ReaderToolbar
         pageNumber={pageNumber}
         activeRiwayah={activeRiwayah}
@@ -902,6 +924,7 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
         onOpenQuickJump={() => openOverlay('quickJump', setQuickJumpOpen)}
         onOpenSearch={onOpenSearch}
         onOpenReadingOptions={() => openOverlay('readingOptions', setReadingOptionsOpen)}
+        onOpenVoiceEcho={handleOpenPageVoiceEcho}
         onToggleFocusMode={onToggleFocusMode}
       />
 
@@ -1242,6 +1265,16 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
             }
             openOverlay('hifzSheet', setHifzSheetOpen);
           }}
+          onOpenVoiceEcho={
+            onOpenVoiceEcho
+              ? () => {
+                  const [sStr, aStr] = selectedAyahKey.split(':');
+                  const s = Number(sStr);
+                  const a = Number(aStr);
+                  if (s && a) onOpenVoiceEcho(s, a);
+                }
+              : undefined
+          }
           onToggleRangeMode={() => setRangeMode((r) => !r)}
           onOpenShare={() => openOverlay('shareCard', setShareOpen)}
           onDismiss={() => {
@@ -1315,6 +1348,8 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
         onToggleAutoTurnPage={() => onToggleAutoTurnPage?.()}
         onChangeSwipeDirection={onChangeSwipeDirection}
         onOpenHifz={() => openOverlay('hifzSheet', setHifzSheetOpen)}
+        onOpenVoiceEcho={handleOpenPageVoiceEcho}
+        onOpenBlankReveal={onOpenBlankReveal ? () => onOpenBlankReveal(pageNumber) : undefined}
         onOpenTajweedLegend={() => openOverlay('tajweedLegend', setTajweedOpen)}
         onClose={() => closeOverlay('readingOptions', setReadingOptionsOpen)}
         currentPage={pageNumber}

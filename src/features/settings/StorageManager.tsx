@@ -10,6 +10,14 @@ import {
   validateBackupJson,
   type MidadBackupPayload,
 } from './utils/backupSchema';
+import {
+  loadPrayerNotificationSettings,
+  savePrayerNotificationSettings,
+} from '../../services/prayerNotifications';
+import {
+  clampNotificationSoundVolume,
+  normalizeNotificationSoundPreset,
+} from '../../services/notificationSound';
 
 interface StorageManagerProps {
   useArabicIndic: boolean;
@@ -111,6 +119,7 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
       db.prayerLog.toArray(),
     ]);
 
+    const notifPrefs = loadPrayerNotificationSettings();
     const payload: MidadBackupPayload = {
       app: 'midad',
       schemaVersion: MIDAD_BACKUP_SCHEMA_VERSION,
@@ -125,6 +134,8 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
         adhkarProgress,
         dailyWird: dailyWird ?? null,
         prayerLog,
+        notificationSoundPreset: notifPrefs.notificationSoundPreset,
+        notificationSoundVolume: notifPrefs.notificationSoundVolume,
       },
     };
 
@@ -204,6 +215,22 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
         }
       }
     );
+
+    if (data.notificationSoundPreset !== undefined || data.notificationSoundVolume !== undefined) {
+      const currentNotif = loadPrayerNotificationSettings();
+      const preset = normalizeNotificationSoundPreset(
+        data.notificationSoundPreset ?? currentNotif.notificationSoundPreset
+      );
+      const volume = clampNotificationSoundVolume(
+        data.notificationSoundVolume ?? currentNotif.notificationSoundVolume
+      );
+      savePrayerNotificationSettings({
+        ...currentNotif,
+        notificationSoundPreset: preset,
+        notificationSoundVolume: volume,
+        softChimeEnabled: preset !== 'silent',
+      });
+    }
 
     setPendingImport(null);
     await refreshStats();

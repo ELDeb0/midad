@@ -68,7 +68,7 @@ export const DEFAULT_VOICE_HIFZ_PREFS: VoiceHifzPreferences = {
   blockRepeats: 1,
   cumulative: false,
   listenBeforeRepeat: 1,
-  echoBufferMs: 350,
+  echoBufferMs: 400,
   chimesEnabled: true,
   voiceGuidanceEnabled: false,
   highContrastMode: false,
@@ -96,7 +96,7 @@ export function loadVoiceHifzPrefs(): VoiceHifzPreferences {
       pageNumber: Math.max(1, Math.min(604, Number(parsed.pageNumber) || 604)),
       eachAyahRepeats: Math.max(1, Math.min(10, Number(parsed.eachAyahRepeats) || 1)),
       blockRepeats: Math.max(1, Math.min(10, Number(parsed.blockRepeats) || 1)),
-      echoBufferMs: Math.max(250, Math.min(600, Number(parsed.echoBufferMs) || 350)),
+      echoBufferMs: Math.max(250, Math.min(700, Number(parsed.echoBufferMs) || 400)),
     };
   } catch {
     return DEFAULT_VOICE_HIFZ_PREFS;

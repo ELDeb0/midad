@@ -1,5 +1,5 @@
 /**
- * Forgiving Arabic Quranic Normalization & Matching Engine.
+ * Forgiving Arabic Quranic Normalization & Sequential Dynamic Alignment Engine.
  * Pure, DOM-free module shared by Voice-Guided Echo Mode and Blank-Page Reveal Mode.
  */
 
@@ -10,6 +10,15 @@ export const SENSITIVITY_THRESHOLDS: Record<MatchSensitivity, number> = {
   balanced: 0.80,
   strict: 0.90,
 };
+
+export type WordDiffStatus = 'matched' | 'missed' | 'mismatch' | 'pending';
+
+export interface WordDiffItem {
+  index: number;
+  status: WordDiffStatus;
+  expected: string;
+  spoken?: string;
+}
 
 export interface AyahMatchResult {
   passed: boolean;
@@ -23,6 +32,8 @@ export interface AyahMatchResult {
   totalWords: number;
   matchedIndices: number[];
   skippedIndices: number[];
+  wordDiff: WordDiffItem[];
+  missedPhraseAr: string | null;
 }
 
 export interface AyahMatchContext {
@@ -33,6 +44,49 @@ export interface AyahMatchContext {
 export const LONG_AYAH_WORD_THRESHOLD = 22;
 
 const BASMALA_TOKENS = ['بسم', 'الله', 'الرحمن', 'الرحيم'] as const;
+
+/**
+ * High-risk Quranic word pairs that differ by only 1 letter (Levenshtein = 1)
+ * yet carry distinct meanings/inflections. NEVER fuzzy-match these unless exact.
+ */
+const HIGH_RISK_DISTINCT_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['رحمن', 'رحيم'],
+  ['عالمين', 'عالمون'],
+  ['مومنون', 'مومنين'],
+  ['مسلمون', 'مسلمين'],
+  ['كافرون', 'كافرين'],
+  ['صالحون', 'صالحين'],
+  ['متقون', 'متقين'],
+  ['ظالمون', 'ظالمين'],
+  ['خالدون', 'خالدين'],
+  ['مفلحون', 'مفلحين'],
+  ['صادقون', 'صادقين'],
+  ['صابرون', 'صابرين'],
+  ['قانتون', 'قانتين'],
+  ['منافقون', 'منافقين'],
+  ['فاسقون', 'فاسقين'],
+  ['مشركون', 'مشركين'],
+  ['محسنون', 'محسنين'],
+  ['توابون', 'توابين'],
+  ['غافلون', 'غافلين'],
+  ['ساجدون', 'ساجدين'],
+  ['راشدون', 'راشدين'],
+];
+
+function stripDefiniteArticle(word: string): string {
+  return word.startsWith('ال') && word.length > 4 ? word.slice(2) : word;
+}
+
+function isHighRiskDistinctPair(a: string, b: string): boolean {
+  const bareA = stripDefiniteArticle(a);
+  const bareB = stripDefiniteArticle(b);
+  for (const [left, right] of HIGH_RISK_DISTINCT_PAIRS) {
+    if ((bareA === left && bareB === right) || (bareA === right && bareB === left)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * At the start of a Surah (except Al-Fatihah 1:1 and At-Tawbah 9:1), learners may
@@ -174,8 +228,8 @@ const ORNAMENTAL_OR_WAQF_REGEX = /[\u06D6-\u06ED\u06DD\u06DE\u06E9\u0600-\u0605\
 const HARAKAT_REGEX = /[\u064B-\u065F\u0670]/g;
 const NON_ARABIC_WORD_REGEX = /[^\u0621-\u064A\s]+/g;
 
-// Specific short words that MUST NEVER fuzzy-match each other
-const STRICT_SHORT_MAX_LEN = 4;
+// Strict guard: words <= 3 chars NEVER fuzzy-match; Levenshtein <= 1 allowed ONLY for >= 5 chars.
+const FUZZY_MIN_LEN = 5;
 
 /**
  * Strips Uthmanic marks and normalizes a single word to a comparable Arabic skeleton.
@@ -209,11 +263,9 @@ export function normalizeQuranWord(raw: string): string {
     .replace(/كَوٰة/g, 'كاه')
     .replace(/يَوٰة/g, 'ياه');
 
-  // Remove waqf, tatweel, harakat, dagger alifs
   s = s.replace(ORNAMENTAL_OR_WAQF_REGEX, '');
   s = s.replace(HARAKAT_REGEX, '');
 
-  // Unify Hamza / Alef / Teh Marbuta / Alef Maqsura / Persian glyphs
   s = s
     .replace(/[أإآٱٲٳ]/g, 'ا')
     .replace(/[ؤ]/g, 'و')
@@ -225,18 +277,13 @@ export function normalizeQuranWord(raw: string): string {
     .replace(/ء/g, '');
 
   s = s.replace(NON_ARABIC_WORD_REGEX, '').trim();
-
-  // Strip standalone ayah markers or empty fragments
   if (!s) return '';
 
-  // Canonical lookup (exact or normalized)
   const mapped = CANONICAL_WORD_MAP[s];
   if (mapped) return mapped;
 
-  // Handle common Uthmanic 'ال...وات' / 'وٰ' remaining spellings
   if (s.endsWith('وٰه')) return `${s.slice(0, -3)}اه`;
 
-  // Normalize Uthmanic vowel-dropped long alif inside common plural endings (only >= 5 chars)
   if (s.startsWith('واوليك')) return 'واوليك';
   if (s === 'اوليك' || s === 'اولءك' || s === 'اولايك') return 'اولئك';
   if (s === 'الصله' || s === 'الصلوه') return 'الصلاه';
@@ -255,12 +302,9 @@ export function tokenizeQuranText(raw: string): string[] {
   if (!raw) return [];
   let prepared = raw.normalize('NFC');
 
-  // Remove waqf/ornamental marks before phrase splits so regexes match cleanly
   prepared = prepared.replace(ORNAMENTAL_OR_WAQF_REGEX, '');
-  // Strip regular harakat (keeping dagger alif for splits) and unify alef
   prepared = prepared.replace(/[\u064B-\u065F]/g, '').replace(/[أإآٱ]/g, 'ا');
 
-  // Now expand joined Uthmanic vocatives regardless of dagger-alif / maddah order
   prepared = prepared
     .replace(/ي\u0670ا?يها|يا\u0670?يها|ي\u0670ايها/g, 'يا ايها')
     .replace(/ي\u0670?اهل|يا\u0670?اهل/g, 'يا اهل')
@@ -289,7 +333,6 @@ export interface DisplayWordToken {
   index: number;
   raw: string;
   normalized: string;
-  /** Expanded spoken sub-tokens (usually length 1, or 2 for joined vocatives like `ياأيها`). */
   spokenParts: string[];
 }
 
@@ -298,7 +341,6 @@ export function buildDisplayWordTokens(uthmaniText: string): DisplayWordToken[] 
     .trim()
     .split(/\s+/)
     .filter((w) => {
-      // Drop pure waqf symbols / standalone ayah marker glyphs
       const stripped = w.replace(/[\u06D6-\u06ED\u06DD\u06DE\u06E9\u0640\s]/g, '');
       return stripped.length > 0 && /[\u0621-\u064A]/.test(stripped);
     });
@@ -315,9 +357,6 @@ export function buildDisplayWordTokens(uthmaniText: string): DisplayWordToken[] 
   });
 }
 
-/**
- * Standard bounded Levenshtein distance.
- */
 export function levenshteinDistance(a: string, b: string): number {
   if (a === b) return 0;
   if (!a.length) return b.length;
@@ -341,7 +380,7 @@ export function levenshteinDistance(a: string, b: string): number {
 
 function stripLeadingConnector(word: string): string {
   if (word.length >= 4 && (word.startsWith('وال') || word.startsWith('فال') || word.startsWith('بال') || word.startsWith('كال'))) {
-    return word.slice(1); // keeps 'ال...'
+    return word.slice(1);
   }
   if (word.length >= 4 && (word[0] === 'و' || word[0] === 'ف' || word[0] === 'ب' || word[0] === 'ل')) {
     return word.slice(1);
@@ -351,7 +390,10 @@ function stripLeadingConnector(word: string): string {
 
 /**
  * Compares one expected normalized Quranic word against one spoken normalized token.
- * Strict guard: NEVER fuzzy-matches short 2–4 char distinct words (`من`/`عن`, `لا`/`ما`).
+ * Strict guards:
+ * - Short words (<= 3 chars, and 4-char words) NEVER fuzzy-match.
+ * - High-risk semantic/grammatical pairs (`الرحمن`/`الرحيم`, `العالمين`/`العالمون`, `مؤمنون`/`مؤمنين`, ...) NEVER fuzzy-match.
+ * - Levenshtein <= 1 allowed strictly when both normalized words are >= 5 chars.
  */
 export function wordsMatch(expectedRaw: string, spokenRaw: string): boolean {
   const expected = normalizeQuranWord(expectedRaw);
@@ -359,10 +401,14 @@ export function wordsMatch(expectedRaw: string, spokenRaw: string): boolean {
   if (!expected || !spoken) return false;
   if (expected === spoken) return true;
 
-  // Handle canonical equivalences between Uthmanic and modern Arabic
   const expCanon = CANONICAL_WORD_MAP[expected] ?? expected;
   const spkCanon = CANONICAL_WORD_MAP[spoken] ?? spoken;
   if (expCanon === spkCanon) return true;
+
+  // NEVER fuzzy-match high-risk distinct pairs unless exact
+  if (isHighRiskDistinctPair(expCanon, spkCanon)) {
+    return false;
+  }
 
   // Handle optional Arabic definite-article prefix joined/split edge cases (length >= 5)
   if (expCanon.length >= 5 && spkCanon.length >= 5) {
@@ -371,7 +417,6 @@ export function wordsMatch(expectedRaw: string, spokenRaw: string): boolean {
     }
   }
 
-  // Handle Quranic `ياايها` merged vs split
   if (
     (expCanon === 'ياايها' && spkCanon === 'ايها') ||
     (expCanon === 'الرحمن' && (spkCanon === 'الرحمان' || spkCanon === 'رحمن')) ||
@@ -387,9 +432,9 @@ export function wordsMatch(expectedRaw: string, spokenRaw: string): boolean {
     return true;
   }
 
-  // Strict guard: never fuzzy-match short words (<= 4 chars)
+  // Strict guard: Levenshtein <= 1 strictly for words >= 5 chars
   const minLen = Math.min(expCanon.length, spkCanon.length);
-  if (minLen <= STRICT_SHORT_MAX_LEN) {
+  if (minLen < FUZZY_MIN_LEN) {
     return false;
   }
 
@@ -408,10 +453,8 @@ export function matchDisplayTokenAt(
   const sp = spokenTokens[spokenIdx];
   if (!sp) return 0;
 
-  // 1) Direct single-token match (handles `ياأيها` == `ياايها` or normal words)
   if (wordsMatch(displayToken.normalized, sp)) return 1;
 
-  // 2) Multi-part Uthmanic token matched against 2 spoken words (`ياأيها` <-> `['يا', 'ايها']`)
   if (displayToken.spokenParts.length >= 2) {
     const needed = displayToken.spokenParts.length;
     if (spokenIdx + needed <= spokenTokens.length) {
@@ -424,14 +467,12 @@ export function matchDisplayTokenAt(
       }
       if (allMatch) return needed;
     }
-    // Also tolerate joined concatenation of spoken pair
     if (spokenIdx + 1 < spokenTokens.length) {
       const merged = `${spokenTokens[spokenIdx]}${spokenTokens[spokenIdx + 1]}`;
       if (wordsMatch(displayToken.normalized, merged)) return 2;
     }
   }
 
-  // 3) Speech recognizer split a connector prefix (`و` + `العصر` -> expected `والعصر`)
   if (spokenIdx + 1 < spokenTokens.length) {
     const first = spokenTokens[spokenIdx];
     if (first.length <= 2) {
@@ -444,9 +485,19 @@ export function matchDisplayTokenAt(
 }
 
 /**
- * Ayah-level evaluation for Voice-Guided Echo Mode.
- * Uses sequential alignment with small lookahead so skipped or misheard words
- * don't cascade and break the rest of the ayah.
+ * Extracts a calm 1-3 word phrase from the first missed/mismatched slot for gentle UI & spoken cues.
+ */
+export function buildMissedPhraseCueAr(wordDiff: WordDiffItem[]): string | null {
+  const firstIdx = wordDiff.findIndex((d) => d.status === 'missed' || d.status === 'mismatch');
+  if (firstIdx < 0) return null;
+  const slice = wordDiff.slice(firstIdx, firstIdx + 3).map((d) => d.expected);
+  return slice.join(' ').trim() || null;
+}
+
+/**
+ * Sequential Dynamic Alignment (LCS-based DP) for Voice-Guided Echo Mode.
+ * Handles self-correction in the same breath ("الحمد لِـ... لله رب العالمين") cleanly,
+ * skips noise/hesitations without cascading failures, and produces structured per-word diff.
  */
 export function evaluateAyahRecitation(
   expectedWords: DisplayWordToken[],
@@ -467,12 +518,22 @@ export function evaluateAyahRecitation(
       totalWords: 0,
       matchedIndices: [],
       skippedIndices: [],
+      wordDiff: [],
+      missedPhraseAr: null,
     };
   }
 
+  const rawDisplaySpoken = transcript.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
   const rawSpoken = tokenizeQuranText(transcript);
   const spoken = stripOptionalLeadingBasmala(rawSpoken, context);
+  const displayOffset = Math.max(0, rawDisplaySpoken.length - spoken.length);
+
   if (spoken.length === 0) {
+    const wordDiff: WordDiffItem[] = expectedWords.map((w) => ({
+      index: w.index,
+      status: 'pending',
+      expected: w.raw,
+    }));
     return {
       passed: false,
       endsWithFinalWords: false,
@@ -483,42 +544,117 @@ export function evaluateAyahRecitation(
       totalWords,
       matchedIndices: [],
       skippedIndices: expectedWords.map((w) => w.index),
+      wordDiff,
+      missedPhraseAr: buildMissedPhraseCueAr(
+        expectedWords.map((w) => ({index: w.index, status: 'missed', expected: w.raw}))
+      ),
     };
   }
 
+  const E = totalWords;
+  const S = spoken.length;
+
+  // DP table: best match count aligning expectedWords[i..] with spoken[j..]
+  const dp: number[][] = Array.from({length: E + 1}, () => new Array<number>(S + 1).fill(0));
+  const choice: number[][] = Array.from({length: E + 1}, () => new Array<number>(S + 1).fill(0));
+  // choice codes: 1 = match (consumes 1 or 2 spoken tokens), 2 = skip expected, 3 = skip spoken
+  const consumedTable: number[][] = Array.from({length: E + 1}, () => new Array<number>(S + 1).fill(0));
+
+  for (let i = E - 1; i >= 0; i -= 1) {
+    for (let j = S - 1; j >= 0; j -= 1) {
+      // Option A: skip expected word i
+      let best = dp[i + 1][j];
+      let bestChoice = 2;
+      let bestConsumed = 0;
+
+      // Option B: skip spoken word j (tolerates self-correction & hesitations!)
+      if (dp[i][j + 1] > best) {
+        best = dp[i][j + 1];
+        bestChoice = 3;
+        bestConsumed = 0;
+      }
+
+      // Option C: match expected word i at spoken position j
+      const consumed = matchDisplayTokenAt(expectedWords[i], spoken, j);
+      if (consumed > 0) {
+        const candidate = 1 + dp[i + 1][j + consumed];
+        // Prefer match on ties so alignments stay tight & natural
+        if (candidate >= best) {
+          best = candidate;
+          bestChoice = 1;
+          bestConsumed = consumed;
+        }
+      }
+
+      dp[i][j] = best;
+      choice[i][j] = bestChoice;
+      consumedTable[i][j] = bestConsumed;
+    }
+  }
+
+  // Backtrack optimal alignment to build accurate word diff + mismatch pairing
+  const matchedPositions = new Set<number>();
   const matchedIndices: number[] = [];
   const skippedIndices: number[] = [];
-  const matchedPositions = new Set<number>();
-  let sIdx = 0;
+  const unmatchedSpokenByExpGap: Map<number, string[]> = new Map();
 
-  for (let eIdx = 0; eIdx < expectedWords.length; eIdx += 1) {
-    const target = expectedWords[eIdx];
-    let foundAt = -1;
-    let consumed = 0;
-    const maxLookahead = Math.min(spoken.length, sIdx + 4);
-
-    for (let probe = sIdx; probe < maxLookahead; probe += 1) {
-      const c = matchDisplayTokenAt(target, spoken, probe);
-      if (c > 0) {
-        foundAt = probe;
-        consumed = c;
-        break;
-      }
-    }
-
-    if (foundAt >= 0) {
-      matchedIndices.push(target.index);
-      matchedPositions.add(eIdx);
-      sIdx = foundAt + consumed;
+  let i = 0;
+  let j = 0;
+  let lastMatchedExp = -1;
+  while (i < E && j < S) {
+    const ch = choice[i][j];
+    if (ch === 1) {
+      const c = consumedTable[i][j];
+      matchedPositions.add(i);
+      matchedIndices.push(expectedWords[i].index);
+      lastMatchedExp = i;
+      i += 1;
+      j += c;
+    } else if (ch === 2) {
+      i += 1;
     } else {
-      skippedIndices.push(target.index);
+      const spokenWord = rawDisplaySpoken[j + displayOffset] ?? spoken[j];
+      const bucket = unmatchedSpokenByExpGap.get(i) ?? [];
+      bucket.push(spokenWord);
+      unmatchedSpokenByExpGap.set(i, bucket);
+      j += 1;
+    }
+  }
+
+  // Drain any trailing unmatched spoken words onto the first remaining unmatched expected word
+  if (j < S) {
+    const trailingTarget = lastMatchedExp + 1 < E ? lastMatchedExp + 1 : E - 1;
+    const bucket = unmatchedSpokenByExpGap.get(trailingTarget) ?? [];
+    for (; j < S; j += 1) {
+      bucket.push(rawDisplaySpoken[j + displayOffset] ?? spoken[j]);
+    }
+    unmatchedSpokenByExpGap.set(trailingTarget, bucket);
+  }
+
+  const wordDiff: WordDiffItem[] = [];
+  for (let eIdx = 0; eIdx < E; eIdx += 1) {
+    const exp = expectedWords[eIdx];
+    if (matchedPositions.has(eIdx)) {
+      wordDiff.push({index: exp.index, status: 'matched', expected: exp.raw});
+    } else {
+      skippedIndices.push(exp.index);
+      const wrongSpoken = unmatchedSpokenByExpGap.get(eIdx);
+      if (wrongSpoken && wrongSpoken.length > 0) {
+        wordDiff.push({
+          index: exp.index,
+          status: 'mismatch',
+          expected: exp.raw,
+          spoken: wrongSpoken.join(' '),
+        });
+      } else {
+        wordDiff.push({index: exp.index, status: 'missed', expected: exp.raw});
+      }
     }
   }
 
   const coverage = matchedIndices.length / totalWords;
   const passed = coverage >= threshold;
 
-  // Guard premature auto-advance: require final word OR (for >= 3 words) penultimate word + last spoken tail
   const lastMatched = matchedPositions.has(totalWords - 1);
   const secondLastMatched = totalWords >= 3 && matchedPositions.has(totalWords - 2);
   const endsWithFinalWords =
@@ -534,13 +670,14 @@ export function evaluateAyahRecitation(
     totalWords,
     matchedIndices,
     skippedIndices,
+    wordDiff,
+    missedPhraseAr: passed ? null : buildMissedPhraseCueAr(wordDiff),
   };
 }
 
 /**
  * Streaming word-pointer matcher for Blank-Page Voice Reveal Mode.
- * Scans rolling interim + final transcripts using a 2-word lookahead window so
- * a single recognizer hiccup never stalls the page permanently.
+ * Uses a 2–3 word lookahead window so a single recognizer hiccup never stalls the page.
  */
 export function advanceRevealCursor(
   expectedWords: DisplayWordToken[],
@@ -576,7 +713,6 @@ export function advanceRevealCursor(
   const skippedIndices: number[] = [];
 
   while (sIdx < spoken.length && cursor < totalWords) {
-    // 1) Try matching exact current cursor word
     const directConsumed = matchDisplayTokenAt(expectedWords[cursor], spoken, sIdx);
     if (directConsumed > 0) {
       newlyMatchedIndices.push(expectedWords[cursor].index);
@@ -585,13 +721,12 @@ export function advanceRevealCursor(
       continue;
     }
 
-    // 2) 2-word lookahead window: if user / recognizer skipped 1 or 2 words cleanly
+    // 2–3 word lookahead window: tolerate 1–3 skipped/misheard words smoothly
     let jumped = false;
-    const lookLimit = Math.min(totalWords, cursor + 3);
+    const lookLimit = Math.min(totalWords, cursor + 4);
     for (let ahead = cursor + 1; ahead < lookLimit; ahead += 1) {
       const aheadConsumed = matchDisplayTokenAt(expectedWords[ahead], spoken, sIdx);
       if (aheadConsumed > 0) {
-        // Record skipped intervening words gently without losing the page flow
         for (let k = cursor; k < ahead; k += 1) {
           skippedIndices.push(expectedWords[k].index);
         }
@@ -604,7 +739,6 @@ export function advanceRevealCursor(
     }
 
     if (!jumped) {
-      // Unmatched noise token (e.g., breathing or repeated syllable); skip gently
       sIdx += 1;
     }
   }

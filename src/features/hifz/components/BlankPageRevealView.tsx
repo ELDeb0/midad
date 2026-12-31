@@ -37,6 +37,7 @@ import {
   type VoiceHifzPreferences,
 } from '../utils/voiceHifzPrefs';
 import {VoiceRangeSelector} from './VoiceRangeSelector';
+import {MicTestPanel} from './MicTestPanel';
 
 interface BlankPageRevealViewProps {
   prefs: VoiceHifzPreferences;
@@ -434,6 +435,25 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     setAnnouncement(`أول حرف: ${getFirstLetterHint(currentSlot.token.raw)}`);
   };
 
+  // --- Tap directly on any skipped/missed word slot to reveal it gently ---
+  const handleTapSkippedSlot = (slot: FlatWordSlot) => {
+    const idx = slot.globalIndex;
+    setRevealedSet((prev) => {
+      const next = new Set(prev);
+      next.add(idx);
+      return next;
+    });
+    setAssistedSet((prev) => new Set(prev).add(idx));
+    setSkippedSet((prev) => {
+      const next = new Set(prev);
+      next.delete(idx);
+      return next;
+    });
+    registerAyahHelp(slot.ayahKey);
+    void hifzRepository.recordPeek(slot.ayahKey);
+    setAnnouncement(`كُشفت الكلمة: ${slot.token.raw}`);
+  };
+
   // --- Helper 2: كلمة (Peek 1 word and advance cursor) ---
   const handleRevealOneWord = () => {
     if (!currentSlot) return;
@@ -723,27 +743,40 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
                           {slot.token.raw}
                         </span>
 
-                        {/* Hidden slot overlay (guides or pure blank paper) */}
-                        {!revealed && (
-                          <span
-                            aria-hidden="true"
-                            className={`absolute inset-x-0 bottom-[0.42em] top-[0.55em] rounded-sm flex items-center justify-center ${
-                              skipped
-                                ? 'border-b-2 border-[#C97B63]/75 bg-[#C97B63]/10'
-                                : isActiveCaret
+                        {/* Hidden slot overlay (guides or pure blank paper); skipped slots are directly tappable */}
+                        {!revealed &&
+                          (skipped ? (
+                            <button
+                              type="button"
+                              onClick={() => handleTapSkippedSlot(slot)}
+                              aria-label="كلمة فائتة — اضغط لإظهارها"
+                              title="اضغط لإظهار الكلمة"
+                              className="absolute inset-x-0 bottom-[0.38em] top-[0.5em] rounded-sm flex items-center justify-center border-b-2 border-[#C97B63]/85 bg-[#C97B63]/12 hover:bg-[#C97B63]/20 transition-colors cursor-pointer"
+                            >
+                              {hinted && (
+                                <span className="text-[19px] sm:text-[22px] text-accent font-editorial leading-none">
+                                  {getFirstLetterHint(slot.token.raw)}
+                                </span>
+                              )}
+                            </button>
+                          ) : (
+                            <span
+                              aria-hidden="true"
+                              className={`absolute inset-x-0 bottom-[0.42em] top-[0.55em] rounded-sm flex items-center justify-center ${
+                                isActiveCaret
                                   ? 'border-b-2 border-[var(--midad-accent)] bg-accent-soft/45 animate-pulse'
                                   : prefs.revealStyle === 'guides'
                                     ? 'border-b border-hairline-strong/80'
                                     : 'border-b border-transparent'
-                            }`}
-                          >
-                            {hinted && (
-                              <span className="text-[19px] sm:text-[22px] text-accent font-editorial leading-none">
-                                {getFirstLetterHint(slot.token.raw)}
-                              </span>
-                            )}
-                          </span>
-                        )}
+                              }`}
+                            >
+                              {hinted && (
+                                <span className="text-[19px] sm:text-[22px] text-accent font-editorial leading-none">
+                                  {getFirstLetterHint(slot.token.raw)}
+                                </span>
+                              )}
+                            </span>
+                          ))}
 
                         {/* Subtle brass dot marking assisted word */}
                         {assisted && revealed && (
@@ -1023,6 +1056,35 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
                     <option value="ar-EG">العربية المصرية (ar-EG)</option>
                   </select>
                 </label>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-ink font-medium">فاصل الصدى بعد صوت الشيخ</span>
+                    <span dir="ltr" className="bidi-ltr text-accent tabular-nums">
+                      {prefs.echoBufferMs}ms
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={250}
+                    max={700}
+                    step={25}
+                    value={prefs.echoBufferMs}
+                    onChange={(e) => onUpdatePrefs({echoBufferMs: Number(e.target.value)})}
+                    className="midad-slider w-full cursor-pointer"
+                  />
+                </div>
+
+                <MicTestPanel
+                  locale={prefs.locale}
+                  onBeforeStart={() => {
+                    if (sessionActiveRef.current) {
+                      engineRef.current?.pause();
+                      setSessionActive(false);
+                      sessionActiveRef.current = false;
+                    }
+                  }}
+                />
 
                 <button
                   type="button"

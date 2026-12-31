@@ -120,6 +120,11 @@ export class MidadDatabase extends Dexie {
     this.version(MIDAD_DB_VERSION).stores({
       ayahTimings: 'id, reciterId, surahNumber, source, updatedAt',
     });
+
+    // Multi-tab upgrade safety: yield cleanly so a newer tab/update never hangs
+    this.on('versionchange', () => {
+      this.close();
+    });
   }
 }
 

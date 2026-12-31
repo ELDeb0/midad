@@ -9,9 +9,16 @@ import {
 import {getLocalDateKey} from './adhkarProgressService';
 import {
   getNotificationPermission,
-  playSoftChime,
   showSystemNotification,
 } from '../platform/notifications';
+import {
+  DEFAULT_NOTIFICATION_SOUND_PRESET,
+  DEFAULT_NOTIFICATION_SOUND_VOLUME,
+  clampNotificationSoundVolume,
+  normalizeNotificationSoundPreset,
+  playNotificationSound,
+  type NotificationSoundPreset,
+} from './notificationSound';
 
 export const PRAYER_NOTIF_STORAGE_KEY = 'midad:prayer:notifications:v1';
 const SENT_LOG_STORAGE_KEY = 'midad:prayer:notifications:sent:v1';
@@ -29,6 +36,8 @@ export interface PrayerNotificationSettings {
   quietHoursStart: string; // HH:MM
   quietHoursEnd: string;   // HH:MM
   softChimeEnabled: boolean;
+  notificationSoundPreset: NotificationSoundPreset;
+  notificationSoundVolume: number;
 }
 
 export const DEFAULT_PRAYER_NOTIFICATION_SETTINGS: PrayerNotificationSettings = {
@@ -46,6 +55,8 @@ export const DEFAULT_PRAYER_NOTIFICATION_SETTINGS: PrayerNotificationSettings = 
   quietHoursStart: '23:00',
   quietHoursEnd: '04:30',
   softChimeEnabled: false,
+  notificationSoundPreset: DEFAULT_NOTIFICATION_SOUND_PRESET,
+  notificationSoundVolume: DEFAULT_NOTIFICATION_SOUND_VOLUME,
 };
 
 export function loadPrayerNotificationSettings(): PrayerNotificationSettings {
@@ -70,6 +81,10 @@ export function loadPrayerNotificationSettings(): PrayerNotificationSettings {
           ? parsed.postPrayerReminderMinutes
           : 0,
       softChimeEnabled: Boolean(parsed.softChimeEnabled),
+      notificationSoundPreset: normalizeNotificationSoundPreset(
+        parsed.notificationSoundPreset ?? (parsed.softChimeEnabled === false ? undefined : 'soft_chime')
+      ),
+      notificationSoundVolume: clampNotificationSoundVolume(parsed.notificationSoundVolume),
       quietHoursEnabled: Boolean(parsed.quietHoursEnabled),
       quietHoursStart:
         typeof parsed.quietHoursStart === 'string' && /^\d{2}:\d{2}$/.test(parsed.quietHoursStart)
@@ -241,6 +256,11 @@ export async function reconcileDuePrayerNotifications(
 
   let fired = 0;
   const perm = getNotificationPermission();
+  const isSilent = prefs.notificationSoundPreset === 'silent';
+  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+  const quietNow =
+    prefs.quietHoursEnabled &&
+    isWithinQuietHours(nowMinutes, prefs.quietHoursStart, prefs.quietHoursEnd);
   for (const item of due) {
     markTagSent(item.tag);
     fired += 1;
@@ -251,11 +271,13 @@ export async function reconcileDuePrayerNotifications(
         body: item.body,
         tag: item.tag,
         url: item.url,
-        silent: !prefs.softChimeEnabled,
+        silent: isSilent || quietNow,
       });
     }
-    if (prefs.softChimeEnabled && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      playSoftChime();
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      playNotificationSound(prefs.notificationSoundPreset, prefs.notificationSoundVolume, {
+        quietHoursActive: quietNow,
+      });
     }
     onForegroundToast?.(`${item.title} — ${item.body}`);
   }
@@ -267,22 +289,40 @@ export async function sendTestPrayerNotification(
   onToast?: (msg: string) => void
 ): Promise<void> {
   const perm = getNotificationPermission();
+  const isSilent = prefs.notificationSoundPreset === 'silent';
+  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+  const quietNow =
+    prefs.quietHoursEnabled &&
+    isWithinQuietHours(nowMinutes, prefs.quietHoursStart, prefs.quietHoursEnd);
+
   if (perm === 'granted') {
     const mode = await showSystemNotification({
       title: 'تنبيه تجريبي من مِداد',
       body: 'تنبيهات الصلاة الهادئة تعمل بشكل صحيح على هذا الجهاز.',
       tag: `prayer-test-${Date.now()}`,
       url: '/prayer',
-      silent: !prefs.softChimeEnabled,
+      silent: isSilent || quietNow,
     });
-    if (prefs.softChimeEnabled) playSoftChime();
+    playNotificationSound(prefs.notificationSoundPreset, prefs.notificationSoundVolume, {
+      quietHoursActive: quietNow,
+    });
     if (mode !== 'unavailable') {
-      onToast?.('أُرسل إشعار تجريبي هادئ الآن');
+      onToast?.(
+        quietNow
+          ? 'أُرسل إشعار تجريبي صامت (ساعات الهدوء مفعّلة حالياً)'
+          : 'أُرسل إشعار تجريبي هادئ الآن'
+      );
       return;
     }
   }
-  if (prefs.softChimeEnabled) playSoftChime();
-  onToast?.('معاينة داخلية: تنبيه تجريبي من مِداد (فعّل إذن الإشعارات لاستقبالها خارج التبويب)');
+  playNotificationSound(prefs.notificationSoundPreset, prefs.notificationSoundVolume, {
+    quietHoursActive: quietNow,
+  });
+  onToast?.(
+    quietNow
+      ? 'معاينة داخلية صامتة (ساعات الهدوء مفعّلة حالياً)'
+      : 'معاينة داخلية: تنبيه تجريبي من مِداد (فعّل إذن الإشعارات لاستقبالها خارج التبويب)'
+  );
 }
 
 function escapeIcsText(value: string): string {

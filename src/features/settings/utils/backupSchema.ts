@@ -26,6 +26,8 @@ export interface MidadBackupPayload {
     adhkarProgress?: AdhkarProgressRecord[];
     dailyWird?: DailyWirdRecord | null;
     prayerLog?: PrayerLogRecord[];
+    notificationSoundPreset?: 'soft_chime' | 'gentle_pair' | 'silent';
+    notificationSoundVolume?: number;
   };
 }
 

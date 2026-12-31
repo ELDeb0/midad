@@ -20,8 +20,11 @@ import {
   LONG_AYAH_WORD_THRESHOLD,
   buildDisplayWordTokens,
   evaluateAyahRecitation,
+  getFirstLetterHint,
   type MatchSensitivity,
+  type WordDiffItem,
 } from '../../../services/arabicMatcher';
+import {MicTestPanel} from './MicTestPanel';
 import {
   VoiceRecitationEngine,
   isSpeechRecognitionSupported,
@@ -123,6 +126,9 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   const [completedCount, setCompletedCount] = useState(0);
   const [liveMatchedWords, setLiveMatchedWords] = useState(0);
   const [liveTotalWords, setLiveTotalWords] = useState(0);
+  const [lastWordDiff, setLastWordDiff] = useState<WordDiffItem[] | null>(null);
+  const [lastMissedPhraseAr, setLastMissedPhraseAr] = useState<string | null>(null);
+  const [hintVisible, setHintVisible] = useState(false);
   const [assertiveAnnouncement, setAssertiveAnnouncement] = useState('');
   const [politeAnnouncement, setPoliteAnnouncement] = useState('');
   const [tomorrowOverrideRange, setTomorrowOverrideRange] = useState<{
@@ -156,6 +162,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   const manualModeRef = useRef(manualMode);
   const earlyAdvanceFiredRef = useRef(false);
   const interimDebounceRef = useRef<number | null>(null);
+  const lastMissedPhraseRef = useRef<string | null>(null);
   const lastTriggerRef = useRef(externalStartTrigger);
 
   prefsRef.current = prefs;
@@ -365,6 +372,10 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       const engine = engineRef.current;
       clearInterimDebounce();
       setConsecutiveRetries(0);
+      setLastWordDiff(null);
+      setLastMissedPhraseAr(null);
+      lastMissedPhraseRef.current = null;
+      setHintVisible(false);
       setCompletedCount((c) => c + 1);
       void hifzRepository.logConfidence([ayah.ayahKey], 'easy');
 
@@ -451,23 +462,40 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   );
 
   const handleRetryAyah = useCallback(
-    async (idx: number, rateOverride?: number) => {
+    async (idx: number, rateOverride?: number, missedPhrase?: string | null) => {
       const engine = engineRef.current;
       clearInterimDebounce();
       const nextRetryCount = retriesRef.current + 1;
       setConsecutiveRetries(nextRetryCount);
       retriesRef.current = nextRetryCount;
 
-      const gentleSlow = nextRetryCount >= 3 ? 0.85 : rateOverride;
-      const msg = nextRetryCount >= 3 ? 'لنعد الآية ببطء معاً' : 'لنعد الآية معاً';
+      const phrase = missedPhrase ?? lastMissedPhraseRef.current;
+      // Progressive gentle retry ladder:
+      // Attempt 1: soft low tone + normal replay
+      // Attempt 2: missed phrase cue + 0.85x
+      // Attempt 3+: calm options panel shown inline; replay softly at 0.85x (or manual override)
+      const gentleRate =
+        rateOverride ?? (nextRetryCount >= 2 ? 0.85 : undefined);
+      const cueMsg =
+        nextRetryCount >= 2 && phrase
+          ? `لنعد من عند ${phrase}`
+          : nextRetryCount >= 2
+            ? 'لنعد الآية ببطء معاً'
+            : 'لنعد الآية معاً';
 
       if (engine) {
-        await engine.emitFeedback('retry', msg, 'feedback_retry', msg);
+        await engine.emitFeedback('retry', cueMsg, 'feedback_retry', cueMsg);
       }
       if (!sessionActiveRef.current) return;
+      // Pause automatic replay on Attempt 3+ so the calm options panel lets the learner choose
+      if (nextRetryCount >= 3 && !rateOverride) {
+        setSessionActive(false);
+        sessionActiveRef.current = false;
+        return;
+      }
       setLiveMatchedWords(0);
       earlyAdvanceFiredRef.current = false;
-      void runAyahStepRef.current(idx, gentleSlow);
+      void runAyahStepRef.current(idx, gentleRate);
     },
     [clearInterimDebounce]
   );
@@ -507,7 +535,10 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       earlyAdvanceFiredRef.current = true;
       await handlePassedAyah(ayah, idx);
     } else {
-      await handleRetryAyah(idx);
+      setLastWordDiff(result.wordDiff);
+      setLastMissedPhraseAr(result.missedPhraseAr);
+      lastMissedPhraseRef.current = result.missedPhraseAr;
+      await handleRetryAyah(idx, undefined, result.missedPhraseAr);
     }
   };
 
@@ -555,10 +586,10 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       return;
     }
 
-    // Smart silence timeout & generous cap for long ayahs (> 22 words)
+    // Smart breathing silence window & generous cap for long ayahs (> 22 words)
     const wordCount = buildDisplayWordTokens(ayah.textUthmani).length;
-    const silenceTimeoutMs = wordCount > LONG_AYAH_WORD_THRESHOLD ? 3000 : 2200;
-    const maxListeningMs = Math.max(9000, Math.round(lastDurationMs * 2.2));
+    const silenceTimeoutMs = wordCount > LONG_AYAH_WORD_THRESHOLD ? 3400 : 2500;
+    const maxListeningMs = Math.max(10000, Math.round(lastDurationMs * 2.4));
 
     engine.startListeningAfterEchoBuffer({
       delayMs: p.echoBufferMs,
@@ -593,6 +624,10 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     queueIdxRef.current = startIdx;
     setConsecutiveRetries(0);
     retriesRef.current = 0;
+    setLastWordDiff(null);
+    setLastMissedPhraseAr(null);
+    lastMissedPhraseRef.current = null;
+    setHintVisible(false);
     setCompletedCount(0);
     setKhatmaPortionDone(false);
     setLiveMatchedWords(0);
@@ -665,6 +700,10 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       queueIdxRef.current = next;
       setConsecutiveRetries(0);
       retriesRef.current = 0;
+      setLastWordDiff(null);
+      setLastMissedPhraseAr(null);
+      lastMissedPhraseRef.current = null;
+      setHintVisible(false);
       setLiveMatchedWords(0);
       if (sessionActiveRef.current) {
         void runAyahStepRef.current(next);
@@ -719,6 +758,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
 
   const currentState = engineSnap?.state ?? 'idle';
   const isListening = currentState === 'listening';
+  const isAudioOrSpeech = Boolean(engineSnap?.isSpeechActive || engineSnap?.isAudioActive);
   const isSheikh = currentState === 'sheikh_reciting';
   const isCorrect = currentState === 'feedback_correct' || currentState === 'range_complete';
   const isRetry = currentState === 'feedback_retry';
@@ -866,7 +906,10 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
               className="absolute inset-0 h-full w-full"
               animate={
                 isListening
-                  ? {scale: [1, 1.09, 1], opacity: [0.55, 0.95, 0.55]}
+                  ? {
+                      scale: isAudioOrSpeech ? [1, 1.13, 1] : [1, 1.06, 1],
+                      opacity: isAudioOrSpeech ? [0.65, 1, 0.65] : [0.45, 0.78, 0.45],
+                    }
                   : isSheikh
                     ? {scale: [1, 1.05, 1], opacity: [0.45, 0.85, 0.45]}
                     : isCorrect
@@ -875,7 +918,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
               }
               transition={
                 isListening || isSheikh
-                  ? {duration: isListening ? 2.1 : 2.7, repeat: Infinity, ease: 'easeInOut'}
+                  ? {duration: isAudioOrSpeech ? 1.3 : isListening ? 2.2 : 2.7, repeat: Infinity, ease: 'easeInOut'}
                   : {duration: 0.35}
               }
             >
@@ -924,14 +967,62 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           </div>
         </div>
 
-        {/* Spacious Ayah Text (hideable for pure auditory focus) */}
+        {/* Spacious Ayah Text with calm terracotta underline diff on missed/mismatched words */}
         {activeAyah && !prefs.hideTextFocus && (
+          <div className="space-y-2.5">
+            <p
+              className={`font-quran text-ink leading-[2.4] max-w-2xl mx-auto px-2 ${
+                prefs.highContrastMode ? 'text-[28px] sm:text-[34px]' : 'text-[25px] sm:text-[30px]'
+              }`}
+            >
+              {lastWordDiff && lastWordDiff.length > 0
+                ? lastWordDiff.map((item, wi) => {
+                    const needsAttention =
+                      item.status === 'missed' || item.status === 'mismatch';
+                    return (
+                      <React.Fragment key={item.index}>
+                        {wi > 0 ? ' ' : ''}
+                        <span
+                          className={
+                            needsAttention
+                              ? 'inline-block border-b-2 border-[#C97B63]/85 pb-0.5 text-ink'
+                              : item.status === 'matched'
+                                ? 'text-ink'
+                                : 'text-ink-secondary'
+                          }
+                        >
+                          {item.expected}
+                        </span>
+                      </React.Fragment>
+                    );
+                  })
+                : activeAyah.textUthmani}
+            </p>
+            {lastMissedPhraseAr && (
+              <p
+                role="status"
+                className="text-xs text-[#C97B63] leading-relaxed max-w-md mx-auto"
+              >
+                {lastWordDiff?.some((d) => d.status === 'mismatch')
+                  ? `توقّفنا عند: «${lastMissedPhraseAr}»`
+                  : `كلمة فائتة: «${lastMissedPhraseAr}»`}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Calm first-letter hint when requested on hidden text or retry 3+ */}
+        {activeAyah && hintVisible && (
           <p
-            className={`font-quran text-ink leading-[2.3] max-w-2xl mx-auto px-2 ${
-              prefs.highContrastMode ? 'text-[28px] sm:text-[34px]' : 'text-[25px] sm:text-[30px]'
-            }`}
+            role="status"
+            className="inline-flex items-center gap-2 rounded-xl border border-[var(--midad-accent)]/40 bg-accent-soft/55 px-4 py-2 text-xs text-accent"
           >
-            {activeAyah.textUthmani}
+            تلميح البداية: «
+            {buildDisplayWordTokens(activeAyah.textUthmani)
+              .slice(0, 2)
+              .map((t) => getFirstLetterHint(t.raw))
+              .join(' ')}
+            »
           </p>
         )}
 
@@ -950,17 +1041,51 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           </div>
         )}
 
-        {/* Gentle Assist After 3 Consecutive Retries */}
-        {consecutiveRetries >= 3 && (
-          <div className="rounded-xl border border-[var(--midad-accent)]/35 bg-accent-soft/50 px-4 py-3 flex flex-wrap items-center justify-center gap-3 text-xs text-ink">
-            <span>لا بأس — لنسمع الآية أبطأ قليلاً لتثبيتها بهدوء.</span>
-            <button
-              type="button"
-              onClick={() => handleRepeatCurrent(0.85)}
-              className="min-h-[44px] rounded-lg border border-[var(--midad-accent)]/60 bg-sheet px-4 font-medium text-accent cursor-pointer"
-            >
-              تشغيل بسرعة 0.85x
-            </button>
+        {/* Progressive Retry Ladder — Attempt 3+ Calm Options Panel */}
+        {consecutiveRetries >= 3 && activeAyah && currentState !== 'range_complete' && (
+          <div className="rounded-2xl border border-[var(--midad-accent)]/35 bg-accent-soft/45 p-4 space-y-3 text-xs text-ink max-w-lg mx-auto">
+            <p className="text-ink-secondary">
+              لا بأس أبداً — اختر الطريقة التي تناسبك الآن:
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleRepeatCurrent(0.75)}
+                className="min-h-[44px] rounded-xl border border-[var(--midad-accent)]/55 bg-sheet px-3 font-medium text-accent cursor-pointer"
+              >
+                <span dir="ltr" className="bidi-ltr">0.75x</span> أبطئ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHintVisible(true);
+                  if (prefs.hideTextFocus) onUpdatePrefs({hideTextFocus: false});
+                }}
+                className="min-h-[44px] rounded-xl border border-hairline-strong bg-sheet px-3 text-ink cursor-pointer"
+              >
+                إظهار تلميح
+              </button>
+              <button
+                type="button"
+                onClick={() => handleStepAyah(1)}
+                disabled={queueIdx >= queue.length - 1}
+                className="min-h-[44px] rounded-xl border border-hairline-strong bg-sheet px-3 text-ink disabled:opacity-35 cursor-pointer"
+              >
+                انتقل للتالية
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualMode(true);
+                  engineRef.current?.stopMicImmediate();
+                  setSessionActive(true);
+                  sessionActiveRef.current = true;
+                }}
+                className="min-h-[44px] rounded-xl border border-hairline-strong bg-sheet px-3 text-ink cursor-pointer"
+              >
+                الوضع اليدوي
+              </button>
+            </div>
           </div>
         )}
 
@@ -1060,6 +1185,23 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
             >
               {sessionActive ? <Pause size={21} strokeWidth={1.6} /> : <Play size={21} strokeWidth={1.6} />}
               <span>{sessionActive ? 'توقف مؤقت' : 'متابعة التلقين'}</span>
+            </button>
+          )}
+
+          {/* Always-visible escape hatch during listening or retry */}
+          {!manualMode && activeAyah && currentState !== 'range_complete' && (isListening || isRetry || consecutiveRetries > 0) && (
+            <button
+              type="button"
+              onClick={() => {
+                engineRef.current?.stopMicImmediate();
+                setSessionActive(true);
+                sessionActiveRef.current = true;
+                void handlePassedAyah(activeAyah, queueIdx, true);
+              }}
+              className="w-full min-h-[48px] rounded-xl border border-[#5DA396]/55 bg-[#5DA396]/10 text-[#5DA396] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer"
+            >
+              <Check size={16} strokeWidth={1.65} />
+              <span>قرأتها صحيحة — التالي</span>
             </button>
           )}
 
@@ -1323,13 +1465,28 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
                   <input
                     type="range"
                     min={250}
-                    max={600}
+                    max={700}
                     step={25}
                     value={prefs.echoBufferMs}
                     onChange={(e) => onUpdatePrefs({echoBufferMs: Number(e.target.value)})}
                     className="midad-slider w-full cursor-pointer"
                   />
+                  <p className="text-[11px] text-ink-muted">
+                    ارفع الفاصل نحو 550–700ms عند استخدام سماعات البلوتوث لمنع التقاط صدى صوت الشيخ.
+                  </p>
                 </div>
+
+                {/* Isolated 5-second Mic Test Tool */}
+                <MicTestPanel
+                  locale={prefs.locale}
+                  onBeforeStart={() => {
+                    if (sessionActiveRef.current) {
+                      engineRef.current?.pause();
+                      setSessionActive(false);
+                      sessionActiveRef.current = false;
+                    }
+                  }}
+                />
 
                 {/* Accessibility & Audio cues */}
                 <div className="space-y-2">

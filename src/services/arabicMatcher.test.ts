@@ -137,4 +137,38 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
       true
     );
   });
+
+  it('NEVER fuzzy-matches high-risk distinct Quranic pairs', () => {
+    const highRisk: Array<[string, string]> = [
+      ['الرحمن', 'الرحيم'],
+      ['العالمين', 'العالمون'],
+      ['مؤمنون', 'مؤمنين'],
+      ['مسلمون', 'مسلمين'],
+      ['كافرون', 'كافرين'],
+      ['صالحون', 'صالحين'],
+    ];
+    for (const [a, b] of highRisk) {
+      assert.equal(wordsMatch(a, b), false, `Expected high-risk pair "${a}" NOT to match "${b}"`);
+    }
+  });
+
+  it('aligns self-correction within the same breath via DP and outputs structured wordDiff', () => {
+    const tokens = buildDisplayWordTokens('ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ');
+    // Learner says wrong word then corrects immediately in same breath
+    const selfCorrected = evaluateAyahRecitation(
+      tokens,
+      'الحمد لرب لله رب العالمين',
+      'balanced'
+    );
+    assert.equal(selfCorrected.passed, true);
+    assert.equal(selfCorrected.matchedCount, 4);
+    assert.equal(selfCorrected.wordDiff.every((w) => w.status === 'matched'), true);
+
+    // Wrong ending flagged cleanly with wordDiff + missedPhraseAr
+    const wrong = evaluateAyahRecitation(tokens, 'الحمد لله رب العالمون', 'strict');
+    assert.equal(wrong.passed, false);
+    assert.equal(wrong.wordDiff[3].status, 'mismatch');
+    assert.ok(wrong.missedPhraseAr?.includes('ٱلْعَـٰلَمِينَ'));
+  });
 });
+

@@ -15,6 +15,11 @@ import {
   getNotificationPermission,
   requestNotificationPermissionExplicit,
 } from '../../../platform/notifications';
+import {
+  NOTIFICATION_SOUND_PRESETS,
+  playNotificationSound,
+  unlockNotificationAudio,
+} from '../../../services/notificationSound';
 import type {PrayerDaySchedule} from '../../../types';
 import {toArabicIndicDigits} from '../../../utils/bidi';
 
@@ -287,31 +292,102 @@ export const PrayerNotificationsSheet: React.FC<PrayerNotificationsSheetProps> =
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-3 py-3.5">
-          <div className="flex items-center gap-2.5">
-            {prefs.softChimeEnabled ? (
-              <Volume2 className="h-4 w-4 text-accent shrink-0" strokeWidth={1.5} />
-            ) : (
-              <VolumeX className="h-4 w-4 text-ink-muted shrink-0" strokeWidth={1.5} />
-            )}
-            <div>
-              <p className="text-[13px] text-ink">نغمة تنبيه هادئة جداً</p>
-              <p className="text-[11px] text-ink-muted">صامتة افتراضياً احترامًا للهدوء</p>
+        <div className="py-4 space-y-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              {prefs.notificationSoundPreset !== 'silent' ? (
+                <Volume2 className="h-4 w-4 text-accent shrink-0" strokeWidth={1.5} />
+              ) : (
+                <VolumeX className="h-4 w-4 text-ink-muted shrink-0" strokeWidth={1.5} />
+              )}
+              <div>
+                <p className="text-[13px] font-medium text-ink">صوت التنبيه</p>
+                <p className="text-[11px] text-ink-muted">نغمة داخلية هادئة تعمل دون إنترنت</p>
+              </div>
             </div>
+            <button
+              type="button"
+              disabled={prefs.notificationSoundPreset === 'silent'}
+              onClick={() => {
+                unlockNotificationAudio();
+                playNotificationSound(
+                  prefs.notificationSoundPreset,
+                  prefs.notificationSoundVolume
+                );
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--midad-accent)]/60 bg-accent-soft px-3.5 text-[12px] font-medium text-accent hover:opacity-90 disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              <Volume2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+              <span>سماع النغمة</span>
+            </button>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={prefs.softChimeEnabled}
-            onClick={() => commit({...prefs, softChimeEnabled: !prefs.softChimeEnabled})}
-            className={`min-h-[40px] rounded-full border px-3.5 text-[12px] cursor-pointer ${
-              prefs.softChimeEnabled
-                ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
-                : 'border-hairline text-ink-muted'
-            }`}
+
+          <div
+            role="radiogroup"
+            aria-label="اختيار نغمة التنبيه"
+            className="grid grid-cols-3 gap-2"
           >
-            {prefs.softChimeEnabled ? 'مفعّلة' : 'صامت'}
-          </button>
+            {NOTIFICATION_SOUND_PRESETS.map((preset) => {
+              const active = prefs.notificationSoundPreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => {
+                    commit({
+                      ...prefs,
+                      notificationSoundPreset: preset.id,
+                      softChimeEnabled: preset.id !== 'silent',
+                    });
+                    if (preset.id !== 'silent') {
+                      unlockNotificationAudio();
+                      playNotificationSound(preset.id, prefs.notificationSoundVolume);
+                    }
+                  }}
+                  className={`min-h-[44px] rounded-xl border px-2 text-[12px] transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
+                      : 'border-hairline bg-sheet text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  {preset.labelAr}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className={`space-y-1.5 ${prefs.notificationSoundPreset === 'silent' ? 'opacity-45' : ''}`}>
+            <div className="flex items-center justify-between text-[12px]">
+              <label htmlFor="midad-notif-volume" className="text-ink-secondary">
+                مستوى الصوت
+              </label>
+              <span dir="ltr" className="bidi-ltr font-mono-tabular text-accent">
+                {Math.round(prefs.notificationSoundVolume * 100)}%
+              </span>
+            </div>
+            <input
+              id="midad-notif-volume"
+              type="range"
+              min={10}
+              max={100}
+              step={5}
+              disabled={prefs.notificationSoundPreset === 'silent'}
+              value={Math.round(prefs.notificationSoundVolume * 100)}
+              onChange={(e) =>
+                commit({
+                  ...prefs,
+                  notificationSoundVolume: Number(e.target.value) / 100,
+                })
+              }
+              className="midad-slider w-full cursor-pointer"
+            />
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-ink-muted">
+            تعمل النغمة المختارة مباشرة أثناء فتح الموقع؛ وعند إغلاقه يستخدم الجهاز نغمة الإشعارات الافتراضية.
+          </p>
         </div>
       </div>
 

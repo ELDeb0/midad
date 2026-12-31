@@ -1,13 +1,17 @@
 import React, {useEffect, useState} from 'react';
 import {RefreshCw, X} from 'lucide-react';
+import {applyServiceWorkerUpdate} from '../../platform/swUpdater';
+import {UpdatingOverlay} from './UpdatingOverlay';
 
 /**
  * Calm Service Worker update banner.
- * Ensures updates never wipe IndexedDB or forcibly reload while the user is reading.
+ * Only displays when a genuine waiting worker is present on an existing installation
+ * (never on first install), and shows a theme-matched overlay during atomic handover.
  */
 export const ServiceWorkerUpdateBanner: React.FC = () => {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const [updating, setUpdating] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -17,7 +21,8 @@ export const ServiceWorkerUpdateBanner: React.FC = () => {
       try {
         const reg = await navigator.serviceWorker.getRegistration();
         if (!reg || !mounted) return;
-        if (reg.waiting) {
+        // Only surface waiting updates when an active controller already exists (never first install)
+        if (reg.waiting && navigator.serviceWorker.controller) {
           setWaitingWorker(reg.waiting);
         }
         reg.addEventListener('updatefound', () => {
@@ -41,11 +46,15 @@ export const ServiceWorkerUpdateBanner: React.FC = () => {
     };
   }, []);
 
+  if (updating) {
+    return <UpdatingOverlay />;
+  }
+
   if (!waitingWorker || dismissed) return null;
 
-  const handleReload = () => {
-    waitingWorker.postMessage({type: 'SKIP_WAITING'});
-    window.location.reload();
+  const handleApplyUpdate = () => {
+    setUpdating(true);
+    applyServiceWorkerUpdate(waitingWorker);
   };
 
   return (
@@ -61,8 +70,8 @@ export const ServiceWorkerUpdateBanner: React.FC = () => {
         <span>تحديث هادئ متاح — أعد التحميل عند فراغك</span>
         <button
           type="button"
-          onClick={handleReload}
-          className="inline-flex items-center gap-1.5 px-3 min-h-[32px] rounded-md bg-accent-soft border border-[var(--midad-accent)] text-accent font-medium hover:opacity-90 cursor-pointer shrink-0"
+          onClick={handleApplyUpdate}
+          className="inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-md bg-accent-soft border border-[var(--midad-accent)] text-accent font-medium hover:opacity-90 cursor-pointer shrink-0"
         >
           <RefreshCw size={12} strokeWidth={1.6} />
           <span>تحديث</span>
@@ -71,7 +80,7 @@ export const ServiceWorkerUpdateBanner: React.FC = () => {
           type="button"
           aria-label="تأجيل التحديث"
           onClick={() => setDismissed(true)}
-          className="w-7 h-7 inline-flex items-center justify-center rounded text-ink-muted hover:text-ink cursor-pointer shrink-0"
+          className="w-8 h-8 inline-flex items-center justify-center rounded text-ink-muted hover:text-ink cursor-pointer shrink-0"
         >
           <X size={13} strokeWidth={1.5} />
         </button>

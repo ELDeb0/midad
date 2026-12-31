@@ -36,10 +36,17 @@ interface FirebaseEnvConfig {
   appCheckSiteKey: string;
 }
 
+function cleanValue(val: unknown): string {
+  return String(val ?? '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
 function pickString(envVal: unknown, fallbackVal: unknown): string {
-  const fromEnv = String(envVal ?? '').trim();
+  const fromEnv = cleanValue(envVal);
   if (fromEnv) return fromEnv;
-  return String(fallbackVal ?? '').trim();
+  return cleanValue(fallbackVal);
 }
 
 function readFirebaseConfig(): FirebaseEnvConfig {
@@ -57,7 +64,10 @@ function readFirebaseConfig(): FirebaseEnvConfig {
     storageBucket: pickString(env.VITE_FIREBASE_STORAGE_BUCKET, fallback.storageBucket),
     messagingSenderId: pickString(env.VITE_FIREBASE_MESSAGING_SENDER_ID, fallback.messagingSenderId),
     appId: pickString(env.VITE_FIREBASE_APP_ID, fallback.appId),
-    databaseId: pickString(env.VITE_FIREBASE_DATABASE_ID, fallback.firestoreDatabaseId),
+    databaseId: pickString(
+      env.VITE_FIREBASE_DATABASE_ID || env.VITE_FIREBASE_FIRESTORE_DATABASE_ID,
+      fallback.firestoreDatabaseId
+    ),
     appCheckSiteKey: pickString(env.VITE_FIREBASE_APPCHECK_SITE_KEY, fallback.recaptchaSiteKey),
   };
 }

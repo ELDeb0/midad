@@ -8,18 +8,65 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 const configDir = path.dirname(fileURLToPath(import.meta.url));
 
+function cleanEnvValue(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
 function loadFirebaseAppletFallback(): Record<string, string> {
+  const result: Record<string, string> = {};
   const configPath = path.resolve(configDir, 'firebase-applet-config.json');
-  if (!fs.existsSync(configPath)) {
-    return {};
+  if (fs.existsSync(configPath)) {
+    try {
+      const raw = fs.readFileSync(configPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          const cleaned = cleanEnvValue(v);
+          if (cleaned) result[k] = cleaned;
+        }
+      }
+    } catch {
+      // Ignore malformed local JSON fallback
+    }
   }
-  try {
-    const raw = fs.readFileSync(configPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
+
+  const envMap: Array<[string, string[]]> = [
+    ['apiKey', ['VITE_FIREBASE_API_KEY', 'FIREBASE_API_KEY']],
+    ['authDomain', ['VITE_FIREBASE_AUTH_DOMAIN', 'FIREBASE_AUTH_DOMAIN']],
+    ['projectId', ['VITE_FIREBASE_PROJECT_ID', 'FIREBASE_PROJECT_ID']],
+    ['storageBucket', ['VITE_FIREBASE_STORAGE_BUCKET', 'FIREBASE_STORAGE_BUCKET']],
+    ['messagingSenderId', ['VITE_FIREBASE_MESSAGING_SENDER_ID', 'FIREBASE_MESSAGING_SENDER_ID']],
+    ['appId', ['VITE_FIREBASE_APP_ID', 'FIREBASE_APP_ID']],
+    [
+      'firestoreDatabaseId',
+      [
+        'VITE_FIREBASE_DATABASE_ID',
+        'VITE_FIREBASE_FIRESTORE_DATABASE_ID',
+        'FIREBASE_DATABASE_ID',
+        'FIREBASE_FIRESTORE_DATABASE_ID',
+      ],
+    ],
+    [
+      'recaptchaSiteKey',
+      ['VITE_FIREBASE_APPCHECK_SITE_KEY', 'FIREBASE_APPCHECK_SITE_KEY'],
+    ],
+  ];
+
+  for (const [targetKey, candidates] of envMap) {
+    if (result[targetKey]) continue;
+    for (const envName of candidates) {
+      const val = cleanEnvValue(process.env[envName]);
+      if (val) {
+        result[targetKey] = val;
+        break;
+      }
+    }
   }
+
+  return result;
 }
 
 export default defineConfig(() => {

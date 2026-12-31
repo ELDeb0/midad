@@ -8,6 +8,7 @@ import {
   HelpCircle,
   Image,
   List,
+  MessageSquare,
   PenLine,
   Repeat,
   ShieldCheck,
@@ -122,6 +123,14 @@ const GROUPS: readonly {
         description: 'دليل سريع وهادئ في أسطر معدودة للاستفادة القصوى من المصحف.',
         Icon: HelpCircle,
         route: {view: 'settings', settingsSection: 'guide'},
+      },
+      {
+        id: 'feedback',
+        title: 'صندوق الشكاوى والاقتراحات',
+        description:
+          'أرسل شكواك أو اقتراحك مباشرة لإدارة مِداد — يتطلب تسجيل الدخول لإرسال رسالة ومتابعتها.',
+        Icon: MessageSquare,
+        route: {view: 'feedback'},
       },
     ],
   },

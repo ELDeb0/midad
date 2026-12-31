@@ -303,6 +303,7 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
   // Load current page(s) + prefetch adjacent pages (page - 1, page + 1, page + 2)
   useEffect(() => {
     let active = true;
+    const translationAbort = new AbortController();
     const targets = effectiveSpread
       ? [spread.rightOddPage, spread.leftEvenPage]
       : [pageNumber];
@@ -332,12 +333,13 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
         const entries = await Promise.all(
           allAyahs.map(async (a) => {
             const tr = await tafsirRepository.getEntry(a.ayahKey, 'sahih-en', {
-              allowNetwork: false,
+              allowNetwork: true,
+              signal: translationAbort.signal,
             });
             return [a.ayahKey, tr?.text ?? ''] as const;
           })
         );
-        if (!active) return;
+        if (!active || translationAbort.signal.aborted) return;
         const map: Record<string, string> = {};
         for (const [k, v] of entries) {
           if (v) map[k] = v;
@@ -384,6 +386,7 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
     void run();
     return () => {
       active = false;
+      translationAbort.abort();
     };
   }, [
     pageNumber,

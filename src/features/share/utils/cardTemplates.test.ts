@@ -93,3 +93,45 @@ test('truncateExcerpt shortens long tafsir cleanly at word boundary', () => {
   assert.ok(out.length <= 82);
   assert.ok(out.endsWith('…'));
 });
+
+test('computeShareCardVerticalLayout keeps Tafsir + Translation together inside safe bounds across all aspect ratios', async () => {
+  const {computeShareCardVerticalLayout} = await import('./cardTemplates.ts');
+  const longVerse =
+    '﴿\u00A0ٱللَّهُ لَآ إِلَـٰهَ إِلَّا هُوَ ٱلْحَىُّ ٱلْقَيُّومُ ۚ لَا تَأْخُذُهُۥ سِنَةٌ وَلَا نَوْمٌ ۚ لَّهُۥ مَا فِى ٱلسَّمَـٰوَٰتِ وَمَا فِى ٱلْأَرْضِ ۗ مَن ذَا ٱلَّذِى يَشْفَعُ عِندَهُۥٓ إِلَّا بِإِذْنِهِۦ\u00A0﴾';
+  const longTafsir =
+    'الله الذي لا معبود بحق سواه، الحيّ الذي له جميع معاني الحياة الكاملة، القيّوم القائم بنفسه المقيم لغيره، لا يغلبه نعاس ولا نوم.'.repeat(2);
+  const longTrans =
+    'Allah - there is no deity except Him, the Ever-Living, the Self-Sustaining. Neither drowsiness overtakes Him nor sleep. To Him belongs whatever is in the heavens and whatever is on the earth.'.repeat(2);
+
+  for (const aspect of SHARE_ASPECT_RATIOS) {
+    const pad = Math.round(Math.min(aspect.width, aspect.height) * 0.054);
+    const sideInset = Math.round(aspect.width * 0.09);
+    const contentWidth = aspect.width - pad * 2 - sideInset * 2;
+    const topSafeY = pad + Math.round(aspect.height * 0.1);
+    const brandY = aspect.height - pad - Math.round(aspect.height * 0.044);
+    const footerSafeTopY = brandY - Math.round(aspect.height * 0.058);
+    const totalAvailableH = footerSafeTopY - topSafeY;
+
+    const layout = computeShareCardVerticalLayout({
+      aspect,
+      contentWidth,
+      totalAvailableH,
+      verseText: longVerse,
+      textScale: 1,
+      tafsirText: longTafsir,
+      hasTafsirSource: true,
+      translationText: longTrans,
+      hasTranslationCredit: true,
+      measureQuran: (px, s) => s.length * px * 0.34,
+      measureUi: (px, s) => s.length * px * 0.44,
+      measureLatin: (px, s) => s.length * px * 0.48,
+    });
+
+    assert.ok(layout.tafsirLines.length > 0, `Tafsir missing on ${aspect.id}`);
+    assert.ok(layout.transLines.length > 0, `Translation missing on ${aspect.id}`);
+    assert.ok(
+      layout.totalStackH <= totalAvailableH,
+      `Overflow on ${aspect.id}: stack=${layout.totalStackH} > avail=${totalAvailableH}`
+    );
+  }
+});

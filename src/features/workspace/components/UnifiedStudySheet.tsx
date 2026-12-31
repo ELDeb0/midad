@@ -3,10 +3,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Headphones,
+  MessageSquare,
   X,
 } from 'lucide-react';
 import {AnimatePresence, motion} from 'framer-motion';
-import {quranRepository, tafsirRepository} from '../../../services';
+import {quranRepository, tafsirRepository, getTranslationErrorMessageAr} from '../../../services';
 import type {StudySheetTab} from '../../../store/useMidadStore';
 import type {
   AsbabAlNuzulRecord,
@@ -42,6 +43,7 @@ interface UnifiedStudySheetProps {
   onToggleFollowAudio: () => void;
   onStepAyah: (direction: -1 | 1) => void;
   onSearchRoot: (query: string) => void;
+  onReportAyah?: (surah: number, ayah: number) => void;
   onClose: () => void;
 }
 
@@ -79,6 +81,7 @@ export const UnifiedStudySheet: React.FC<UnifiedStudySheetProps> = ({
   onToggleFollowAudio,
   onStepAyah,
   onSearchRoot,
+  onReportAyah,
   onClose,
 }) => {
   const [ayah, setAyah] = useState<AyahRecord | null>(null);
@@ -87,12 +90,14 @@ export const UnifiedStudySheet: React.FC<UnifiedStudySheetProps> = ({
   const [irab, setIrab] = useState<IrabEntryRecord[]>([]);
   const [translation, setTranslation] = useState<TafsirEntryRecord | null>(null);
   const [loadingTrans, setLoadingTrans] = useState(false);
+  const [translationError, setTranslationError] = useState<string | null>(null);
   const [detent, setDetent] = useState<SheetDetent>('half');
   const [isDesktopWide, setIsDesktopWide] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
 
   const swipeStartRef = useRef<{x: number; y: number} | null>(null);
+  const transAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
@@ -109,32 +114,63 @@ export const UnifiedStudySheet: React.FC<UnifiedStudySheetProps> = ({
   useEffect(() => {
     if (!open || !ayahKey) return;
     let active = true;
+    const controller = new AbortController();
+    transAbortRef.current?.abort();
+    transAbortRef.current = controller;
+
+    setTranslation(null);
+    setTranslationError(null);
+    setLoadingTrans(true);
+
     const load = async () => {
-      const [ayahRec, wm, ab, ir, tr] = await Promise.all([
+      const [ayahRec, wm, ab, ir, trRes] = await Promise.all([
         quranRepository.getAyahByKey(ayahKey),
         tafsirRepository.getWordMeanings(ayahKey),
         tafsirRepository.getAsbabAlNuzul(ayahKey),
         tafsirRepository.getIrab(ayahKey),
-        tafsirRepository.getEntry(ayahKey, 'sahih-en', {allowNetwork: false}),
+        tafsirRepository.getEntryWithStatus(ayahKey, 'sahih-en', {
+          allowNetwork: true,
+          signal: controller.signal,
+        }),
       ]);
-      if (!active) return;
+      if (!active || controller.signal.aborted) return;
       setAyah(ayahRec ?? null);
       setWordMeanings(wm);
       setAsbab(ab);
       setIrab(ir);
-      setTranslation(tr);
+      setTranslation(trRes.entry);
+      setTranslationError(
+        !trRes.entry && trRes.errorKind && trRes.errorKind !== 'aborted'
+          ? getTranslationErrorMessageAr(trRes.errorKind)
+          : null
+      );
+      setLoadingTrans(false);
     };
     void load();
     return () => {
       active = false;
+      controller.abort();
     };
   }, [open, ayahKey]);
 
   const handleFetchTranslation = async () => {
     if (!ayahKey) return;
+    transAbortRef.current?.abort();
+    const controller = new AbortController();
+    transAbortRef.current = controller;
     setLoadingTrans(true);
-    const tr = await tafsirRepository.getEntry(ayahKey, 'sahih-en', {allowNetwork: true});
-    setTranslation(tr);
+    setTranslationError(null);
+    const trRes = await tafsirRepository.getEntryWithStatus(ayahKey, 'sahih-en', {
+      allowNetwork: true,
+      signal: controller.signal,
+    });
+    if (controller.signal.aborted) return;
+    setTranslation(trRes.entry);
+    setTranslationError(
+      !trRes.entry && trRes.errorKind !== 'aborted'
+        ? getTranslationErrorMessageAr(trRes.errorKind)
+        : null
+    );
     setLoadingTrans(false);
   };
 
@@ -324,11 +360,25 @@ export const UnifiedStudySheet: React.FC<UnifiedStudySheetProps> = ({
                     translation={translation}
                     translationFontScale={translationFontScale}
                     loadingTranslation={loadingTrans}
+                    translationError={translationError}
                     onFetchTranslation={() => void handleFetchTranslation()}
                   />
                 )}
 
                 {activeTab === 'notes' && <ReflectionsTab ayah={ayah} />}
+
+                {onReportAyah && (
+                  <div className="pt-3 border-t border-hairline flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => onReportAyah(ayah.surahNumber, ayah.ayahNumber)}
+                      className="inline-flex items-center gap-1.5 min-h-[44px] px-3 text-xs text-ink-muted hover:text-accent transition-colors cursor-pointer"
+                    >
+                      <MessageSquare size={13} strokeWidth={1.5} />
+                      <span>إرسال ملاحظة أو تصحيح حول هذه الآية</span>
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>

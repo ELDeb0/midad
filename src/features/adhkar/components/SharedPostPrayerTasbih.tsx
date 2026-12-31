@@ -151,10 +151,10 @@ export const SharedPostPrayerTasbih: React.FC<SharedPostPrayerTasbihProps> = ({
             <button
               type="button"
               onClick={handleReset}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-hairline-strong bg-canvas px-4 text-[12px] text-ink hover:border-[var(--midad-accent)] cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-hairline-strong bg-canvas px-4 text-[12px] text-ink hover:border-[var(--midad-accent)] cursor-pointer"
             >
               <RotateCcw size={13} strokeWidth={1.5} />
-              <span>إعادة</span>
+              <span>تصفير</span>
             </button>
             {onOpenFullAdhkar && (
               <button

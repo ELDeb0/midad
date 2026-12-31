@@ -5,6 +5,7 @@ import {
   getTopLevelNavDestination,
   getViewTitleAr,
   parseRoute,
+  sanitizeSafeInternalRedirect,
 } from './midadRouter.ts';
 
 describe('midadRouter', () => {
@@ -31,6 +32,18 @@ describe('midadRouter', () => {
     assert.deepEqual(parseRoute('/account'), {view: 'account'});
     assert.deepEqual(parseRoute('/account', '?tab=signup'), {view: 'account', authTab: 'signup'});
     assert.deepEqual(parseRoute('/account', '?tab=login'), {view: 'account', authTab: 'signin'});
+    assert.deepEqual(parseRoute('/account', '?tab=login&redirect=/feedback'), {
+      view: 'account',
+      authTab: 'signin',
+      redirect: '/feedback',
+    });
+    assert.deepEqual(parseRoute('/account', '?tab=signup&redirect=https://evil.com'), {
+      view: 'account',
+      authTab: 'signup',
+    });
+    assert.equal(sanitizeSafeInternalRedirect('//evil.com'), undefined);
+    assert.equal(sanitizeSafeInternalRedirect('javascript:alert(1)'), undefined);
+    assert.equal(sanitizeSafeInternalRedirect('/feedback'), '/feedback');
     assert.deepEqual(parseRoute('/forgot-password'), {view: 'forgotPassword'});
     assert.deepEqual(parseRoute('/auth/action', '?mode=verifyEmail&oobCode=123'), {
       view: 'authAction',
@@ -59,6 +72,14 @@ describe('midadRouter', () => {
     assert.equal(buildRoutePath({view: 'prayer'}), '/prayer');
     assert.equal(buildRoutePath({view: 'downloads'}), '/downloads');
     assert.equal(buildRoutePath({view: 'account'}), '/account');
+    assert.equal(
+      buildRoutePath({view: 'account', authTab: 'signin', redirect: '/feedback'}),
+      '/account?tab=login&redirect=/feedback'
+    );
+    assert.equal(
+      buildRoutePath({view: 'account', authTab: 'signup', redirect: '/feedback'}),
+      '/account?tab=signup&redirect=/feedback'
+    );
     assert.equal(buildRoutePath({view: 'forgotPassword'}), '/forgot-password');
     assert.equal(buildRoutePath({view: 'authAction'}), '/auth/action');
     assert.equal(

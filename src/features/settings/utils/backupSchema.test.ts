@@ -27,7 +27,14 @@ test('validateBackupJson accepts valid Midad backup and summarizes counts', () =
   });
   const res = validateBackupJson(json);
   assert.equal(res.valid, true);
-  assert.deepEqual(res.summary, {bookmarks: 1, notes: 2, khatmaPlans: 1, hifzItems: 1});
+  assert.deepEqual(res.summary, {
+    bookmarks: 1,
+    notes: 2,
+    khatmaPlans: 1,
+    hifzItems: 1,
+    adhkarEntries: 0,
+    prayerDays: 0,
+  });
 });
 
 test('validateBackupJson rejects invalid JSON, foreign files, and future schema versions', () => {

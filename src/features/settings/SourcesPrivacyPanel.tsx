@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {CheckCircle2, Lock, ShieldCheck} from 'lucide-react';
+import {CheckCircle2, Lock, MessageSquare, ShieldCheck} from 'lucide-react';
 import {SURAH_CATALOG} from '../../data/surahCatalog';
 import {quranRepository, tafsirRepository} from '../../services';
 import type {IntegrityReport, QuranEdition} from '../../types';
@@ -10,6 +10,7 @@ interface SourcesPrivacyPanelProps {
   editions: QuranEdition[];
   activeEditionId: string;
   useArabicIndic: boolean;
+  onOpenFeedback?: () => void;
 }
 
 const TOTAL_EXPECTED_SURAHS = 114;
@@ -19,6 +20,7 @@ export const SourcesPrivacyPanel: React.FC<SourcesPrivacyPanelProps> = ({
   editions,
   activeEditionId,
   useArabicIndic,
+  onOpenFeedback,
 }) => {
   const [integrity, setIntegrity] = useState<IntegrityReport | null>(null);
   const [catalogCheck, setCatalogCheck] = useState<{
@@ -189,6 +191,18 @@ export const SourcesPrivacyPanel: React.FC<SourcesPrivacyPanelProps> = ({
             https://www.instagram.com/omar_samehh._/
           </a>
         </p>
+        {onOpenFeedback && (
+          <div className="pt-3 border-t border-hairline flex justify-center">
+            <button
+              type="button"
+              onClick={onOpenFeedback}
+              className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:border-[var(--midad-accent)] hover:text-accent transition-colors cursor-pointer"
+            >
+              <MessageSquare size={14} strokeWidth={1.5} />
+              <span>صندوق الشكاوى والاقتراحات</span>
+            </button>
+          </div>
+        )}
       </footer>
     </section>
   );

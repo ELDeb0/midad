@@ -12,6 +12,7 @@ interface NotFoundPageProps {
   onOpenMushaf: () => void;
   onOpenIndex: () => void;
   onOpenReciters: () => void;
+  onOpenFeedback?: () => void;
 }
 
 /**
@@ -27,6 +28,7 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({
   onOpenMushaf,
   onOpenIndex,
   onOpenReciters,
+  onOpenFeedback,
 }) => {
   const formattedPage = formatMushafNumber(lastRead.pageNumber, useArabicIndic);
   const watermarkText = useArabicIndic ? '٤٠٤' : '404';
@@ -168,10 +170,24 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({
           <button
             type="button"
             onClick={onOpenReciters}
-            className="hover:text-accent transition-colors cursor-pointer min-h-[36px] px-1"
+            className="hover:text-accent transition-colors cursor-pointer min-h-[44px] px-1"
           >
             القُرّاء
           </button>
+          {onOpenFeedback && (
+            <>
+              <span aria-hidden="true" className="opacity-45">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={onOpenFeedback}
+                className="hover:text-accent transition-colors cursor-pointer min-h-[44px] px-1"
+              >
+                إبلاغ أو اقتراح
+              </button>
+            </>
+          )}
         </nav>
       </div>
     </section>

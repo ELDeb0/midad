@@ -16,6 +16,27 @@ export interface ParsedRoute {
   searchQuery?: string;
   settingsSection?: SettingsSectionId;
   authTab?: AccountTabId;
+  redirect?: string;
+  feedbackRef?: string;
+  feedbackLabelAr?: string;
+}
+
+/**
+ * Validates that an internal redirect path starts with a single `/` and contains
+ * no protocol scheme, double-slash, backslash, whitespace, or HTML injection chars.
+ */
+export function sanitizeSafeInternalRedirect(
+  raw: string | null | undefined
+): string | undefined {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || trimmed.length > 120) return undefined;
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return undefined;
+  }
+  if (/[\u0000-\u001F\u007F\s:\\<>]/.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
 }
 
 const INDEX_TABS: ReadonlySet<string> = new Set(['surahs', 'juz', 'bookmarks', 'search']);
@@ -124,10 +145,22 @@ export function parseRoute(pathname: string, search = ''): ParsedRoute {
         : rawTab === 'login' || rawTab === 'signin'
         ? 'signin'
         : undefined;
-    return authTab ? {view: 'account', authTab} : {view: 'account'};
+    const redirect = sanitizeSafeInternalRedirect(params.get('redirect'));
+    const result: ParsedRoute = {view: 'account'};
+    if (authTab) result.authTab = authTab;
+    if (redirect) result.redirect = redirect;
+    return result;
   }
   if (cleanPath === '/forgot-password') return {view: 'forgotPassword'};
   if (cleanPath === '/auth/action') return {view: 'authAction'};
+  if (cleanPath === '/feedback') {
+    const rawRef = (params.get('ref') ?? '').trim();
+    const safeRef =
+      rawRef.startsWith('/') && !rawRef.startsWith('//') && !/[:\\<>]/.test(rawRef)
+        ? rawRef.slice(0, 120)
+        : undefined;
+    return safeRef ? {view: 'feedback', feedbackRef: safeRef} : {view: 'feedback'};
+  }
 
   if (cleanPath === '/settings') {
     const rawSec = params.get('section') ?? '';
@@ -187,11 +220,22 @@ export function buildRoutePath(route: ParsedRoute): string {
         return `/share?surah=${route.surah}&ayah=${route.ayah}`;
       }
       return '/share';
-    case 'account':
-      if (route.authTab && route.authTab !== 'signin') {
-        return `/account?tab=${route.authTab}`;
+    case 'account': {
+      const safeRedirect = sanitizeSafeInternalRedirect(route.redirect);
+      const queryParts: string[] = [];
+      if (route.authTab && (route.authTab !== 'signin' || safeRedirect)) {
+        queryParts.push(
+          `tab=${route.authTab === 'signin' ? 'login' : route.authTab}`
+        );
       }
-      return '/account';
+      if (safeRedirect) {
+        const encodedRedirect = /^\/[A-Za-z0-9/_-]+$/.test(safeRedirect)
+          ? safeRedirect
+          : encodeURIComponent(safeRedirect);
+        queryParts.push(`redirect=${encodedRedirect}`);
+      }
+      return queryParts.length > 0 ? `/account?${queryParts.join('&')}` : '/account';
+    }
     case 'forgotPassword':
       return '/forgot-password';
     case 'authAction':
@@ -203,6 +247,11 @@ export function buildRoutePath(route: ParsedRoute): string {
         return `/auth/action${window.location.search}`;
       }
       return '/auth/action';
+    case 'feedback':
+      if (route.feedbackRef) {
+        return `/feedback?ref=${encodeURIComponent(route.feedbackRef)}`;
+      }
+      return '/feedback';
     case 'settings':
       if (route.settingsSection && route.settingsSection !== 'all') {
         return `/settings?section=${route.settingsSection}`;
@@ -261,6 +310,8 @@ export function getViewTitleAr(view: AppView, settingsSection?: SettingsSectionI
       return 'استعادة كلمة المرور';
     case 'authAction':
       return 'تأكيد إجراء الحساب';
+    case 'feedback':
+      return 'صندوق الشكاوى والاقتراحات';
     case 'settings':
       if (settingsSection === 'appearance') return 'الخطوط والمظهر';
       if (settingsSection === 'storage') return 'حالة الأوفلاين والنسخ الاحتياطي';

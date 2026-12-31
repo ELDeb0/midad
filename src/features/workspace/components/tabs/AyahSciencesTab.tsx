@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {ChevronDown, ChevronUp, CloudDownload} from 'lucide-react';
+import {ChevronDown, ChevronUp, RotateCcw} from 'lucide-react';
 import type {
   AsbabAlNuzulRecord,
   IrabEntryRecord,
@@ -13,6 +13,7 @@ interface AyahSciencesTabProps {
   translation: TafsirEntryRecord | null;
   translationFontScale: number;
   loadingTranslation: boolean;
+  translationError?: string | null;
   onFetchTranslation: () => void;
 }
 
@@ -27,6 +28,7 @@ export const AyahSciencesTab: React.FC<AyahSciencesTabProps> = ({
   translation,
   translationFontScale,
   loadingTranslation,
+  translationError = null,
   onFetchTranslation,
 }) => {
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
@@ -91,8 +93,8 @@ export const AyahSciencesTab: React.FC<AyahSciencesTabProps> = ({
         onToggle={() => toggle('translation')}
       >
         {loadingTranslation ? (
-          <p className="text-xs text-ink-muted">جارٍ جلب الترجمة...</p>
-        ) : translation ? (
+          <p className="text-xs text-ink-muted">جارٍ تحميل الترجمة...</p>
+        ) : translation && translation.text.trim() ? (
           <div className="space-y-2">
             <p
               dir="ltr"
@@ -108,15 +110,15 @@ export const AyahSciencesTab: React.FC<AyahSciencesTabProps> = ({
         ) : (
           <div className="space-y-2.5">
             <p className="text-xs text-ink-muted leading-relaxed">
-              الترجمة غير مخزّنة محلياً لهذه الآية بعد.
+              {translationError ?? 'تعذّر تحميل الترجمة حالياً.'}
             </p>
             <button
               type="button"
               onClick={onFetchTranslation}
-              className="inline-flex items-center gap-1.5 px-3 min-h-[36px] text-xs rounded-md border border-hairline-strong text-ink hover:bg-[var(--midad-hover)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 min-h-[40px] text-xs rounded-md border border-hairline-strong text-ink hover:border-[var(--midad-accent)] hover:text-accent cursor-pointer transition-colors"
             >
-              <CloudDownload size={13} strokeWidth={1.45} />
-              <span>جلب الترجمة وحفظها محلياً</span>
+              <RotateCcw size={13} strokeWidth={1.45} />
+              <span>إعادة المحاولة</span>
             </button>
           </div>
         )}

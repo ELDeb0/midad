@@ -92,6 +92,11 @@ const DownloadsVaultPage = lazy(() =>
     default: m.DownloadsVaultPage,
   }))
 );
+const FeedbackPage = lazy(() =>
+  import('./features/feedback/FeedbackPage').then((m) => ({
+    default: m.FeedbackPage,
+  }))
+);
 
 function ParchmentViewSkeleton() {
   return (
@@ -120,6 +125,8 @@ function MidadAppShell() {
     settingsSection,
     adhkarCategoryId,
     authTab,
+    authRedirect,
+    feedbackContext,
     shareTarget,
     railExpanded,
     focusMode,
@@ -191,16 +198,25 @@ function MidadAppShell() {
   );
   const [directReciterPickerOpen, setDirectReciterPickerOpen] = useState(false);
   const [forgotPrefillEmail, setForgotPrefillEmail] = useState('');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{
+    message: string;
+    action?: {label: string; onAction: () => void};
+  } | null>(null);
   const desktopHeaderRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const isFocusActive = activeView === 'reader' && focusMode;
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3600);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, action?: {label: string; onAction: () => void}) => {
+      setToastState({message: msg, action});
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(
+        () => setToastState(null),
+        action ? 5600 : 3600
+      );
+    },
+    []
+  );
 
   const selectedParts = selectedAyahKey ? selectedAyahKey.split(':') : [];
   useDocumentMeta({
@@ -469,7 +485,8 @@ function MidadAppShell() {
     activeView === 'settings' ||
     activeView === 'account' ||
     activeView === 'forgotPassword' ||
-    activeView === 'authAction';
+    activeView === 'authAction' ||
+    activeView === 'feedback';
 
   const isMobileStudySheetBlocking = activeView === 'reader' && inspectorOpen && isBelowLg;
   const hideBottomDockForModal = isFocusActive || audioSanctuaryOpen || isMobileStudySheetBlocking;
@@ -687,6 +704,13 @@ function MidadAppShell() {
                     onSetReciterId={setActiveReciterId}
                     onToggleAutoTurnPage={() => setAutoTurnPage(!settings.autoTurnPage)}
                     onToggleNormalizeVolume={() => setNormalizeVolume(!settings.normalizeVolume)}
+                    onOpenFeedback={() =>
+                      navigate({
+                        view: 'feedback',
+                        feedbackRef: '/reciters',
+                        feedbackLabelAr: 'الشيوخ والتلاوات',
+                      })
+                    }
                     onBack={handleBackToMore}
                   />
                 </Suspense>
@@ -733,6 +757,7 @@ function MidadAppShell() {
                     onReloadSettings={() => void hydrateSettings()}
                     onOpenReader={() => navigate({view: 'reader', page: lastRead.pageNumber})}
                     onOpenAccount={() => navigate({view: 'account'})}
+                    onOpenFeedback={() => navigate({view: 'feedback'})}
                     onToast={showToast}
                   />
                 </Suspense>
@@ -745,6 +770,7 @@ function MidadAppShell() {
                     onSelectCategory={(categoryId) =>
                       navigate(categoryId ? {view: 'adhkar', adhkarCategoryId: categoryId} : {view: 'adhkar'})
                     }
+                    onToast={showToast}
                   />
                 </Suspense>
               )}
@@ -775,7 +801,9 @@ function MidadAppShell() {
                   <AccountPage
                     useArabicIndic={settings.typography.useArabicIndicNumerals}
                     initialTab={authTab}
+                    redirectTo={authRedirect}
                     onBack={handleBackToMore}
+                    onRedirect={(path) => navigate(parseRoute(path))}
                     onOpenForgotPassword={(prefill) => {
                       setForgotPrefillEmail(prefill ?? '');
                       navigate({view: 'forgotPassword'});
@@ -814,6 +842,23 @@ function MidadAppShell() {
                   />
                 </Suspense>
               )}
+              {activeView === 'feedback' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <FeedbackPage
+                    contextInfo={feedbackContext}
+                    useArabicIndic={settings.typography.useArabicIndicNumerals}
+                    onBack={handleBackToMore}
+                    onGoHome={() => navigate({view: 'home'})}
+                    onNavigateToAccount={(tab, redirect) =>
+                      navigate({
+                        view: 'account',
+                        authTab: tab,
+                        ...(redirect ? {redirect} : {}),
+                      })
+                    }
+                  />
+                </Suspense>
+              )}
               {activeView === 'notFound' && (
                 <NotFoundPage
                   lastRead={lastRead}
@@ -824,6 +869,13 @@ function MidadAppShell() {
                   onOpenMushaf={() => navigate({view: 'reader', page: lastRead.pageNumber || 1})}
                   onOpenIndex={() => navigate({view: 'index', indexTab: 'surahs'})}
                   onOpenReciters={() => navigate({view: 'reciters'})}
+                  onOpenFeedback={() =>
+                    navigate({
+                      view: 'feedback',
+                      feedbackRef: '/404',
+                      feedbackLabelAr: 'صفحة غير موجودة',
+                    })
+                  }
                 />
               )}
             </MidadErrorBoundary>
@@ -857,6 +909,13 @@ function MidadAppShell() {
               if (next) selectAyah(next, true);
             }}
             onSearchRoot={openSearchWithQuery}
+            onReportAyah={(surahNum, ayahNum) => {
+              setInspectorOpen(false, true);
+              navigate({
+                view: 'feedback',
+                feedbackRef: `/read/${surahNum}/${ayahNum}`,
+              });
+            }}
             onClose={() => setInspectorOpen(false)}
           />
         )}
@@ -956,13 +1015,27 @@ function MidadAppShell() {
             onClose={dismissMergeDecision}
           />
         )}
-        {toastMessage && (
+        {toastState && (
           <div
             role="status"
             aria-live="polite"
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-layer-modal max-w-[92vw] rounded-full border border-[var(--midad-accent)]/50 bg-sheet px-5 py-2.5 text-center text-xs text-accent shadow-[0_8px_24px_rgba(0,0,0,0.35)]"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-layer-modal max-w-[92vw] inline-flex items-center gap-3 rounded-full border border-[var(--midad-accent)]/50 bg-sheet px-4 py-2 text-xs text-accent shadow-[0_8px_24px_rgba(0,0,0,0.35)]"
           >
-            {toastMessage}
+            <span className="text-center">{toastState.message}</span>
+            {toastState.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  const act = toastState.action;
+                  setToastState(null);
+                  if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+                  act?.onAction();
+                }}
+                className="inline-flex min-h-[32px] items-center rounded-full border border-[var(--midad-accent)]/60 bg-accent-soft px-3 text-[11px] font-medium text-accent hover:opacity-90 cursor-pointer shrink-0"
+              >
+                {toastState.action.label}
+              </button>
+            )}
           </div>
         )}
       </div>

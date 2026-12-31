@@ -95,7 +95,14 @@ const REQUEST_TIMEOUT_MS = 8000;
 // Fallback chain when a primary provider times out or returns empty/error
 const FALLBACK_ENDPOINTS: Record<string, Array<{apiSource: TafsirSource['apiSource']; apiResourceId: string}>> = {
   'muyassar-ar': [{apiSource: 'quran-com-v4', apiResourceId: '16'}],
+  'sahih-en': [{apiSource: 'quran-com-v4', apiResourceId: '20'}],
 };
+
+export function getTranslationErrorMessageAr(errorKind: TafsirErrorKind | null): string {
+  if (errorKind === 'offline') return 'تعذّر تحميل الترجمة حالياً — تحقق من اتصالك بالإنترنت.';
+  if (errorKind === 'timeout') return 'تعذّر تحميل الترجمة حالياً — انتهت مهلة الاتصال.';
+  return 'تعذّر تحميل الترجمة حالياً.';
+}
 
 function decodeBasicHtmlEntities(str: string): string {
   return str
@@ -119,7 +126,7 @@ function normalizeParagraphs(raw: string): string {
   return raw
     .replace(/\r\n?/g, '\n')
     .split('\n')
-    .map((line) => line.replace(/[ \t\f\v]+/g, ' ').trim())
+    .map((line) => line.replace(/[ \t\f\v]+/g, ' ').replace(/\s+([,.;:!?])/g, '$1').trim())
     .reduce<string[]>((acc, line) => {
       if (!line) {
         if (acc.length > 0 && acc[acc.length - 1] !== '') acc.push('');
@@ -134,22 +141,26 @@ function normalizeParagraphs(raw: string): string {
 }
 
 /**
- * Safely converts scholarly Tafsir HTML payloads into clean multi-paragraph plain text.
+ * Safely converts scholarly Tafsir & Translation HTML payloads into clean multi-paragraph plain text.
+ * Removes footnote markers (<sup foot_note=...>), scripts, and styles before extracting text.
  * Uses DOMParser in browsers (zero dangerouslySetInnerHTML) and falls back cleanly in Node tests.
  */
 export function sanitizeTafsirHtmlToText(raw: string): string {
   if (!raw || typeof raw !== 'string') return '';
 
-  // Remove script/style/comment blocks early regardless of environment
+  // Remove script/style/comment/footnote blocks early regardless of environment
   const preCleaned = raw
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style|noscript)[^>]*>[\s\S]*?<\/\1>/gi, '');
+    .replace(/<(script|style|noscript)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<sup\b[^>]*>[\s\S]*?<\/sup>/gi, '');
 
   if (typeof DOMParser !== 'undefined') {
     try {
       const parser = new DOMParser();
       const doc = parser.parseFromString(preCleaned, 'text/html');
-      doc.querySelectorAll('script, style, noscript, iframe, object').forEach((el) => el.remove());
+      doc
+        .querySelectorAll('script, style, noscript, iframe, object, sup, .footnote, [foot_note]')
+        .forEach((el) => el.remove());
 
       // Insert explicit paragraph breaks around block elements before reading textContent
       doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
@@ -175,6 +186,7 @@ export function sanitizeTafsirHtmlToText(raw: string): string {
 
 async function fetchEndpointText(
   apiSource: TafsirSource['apiSource'],
+  category: TafsirSource['category'],
   apiResourceId: string,
   ayahKey: string,
   externalSignal?: AbortSignal
@@ -200,6 +212,8 @@ async function fetchEndpointText(
     let url = '';
     if (apiSource === 'alquran-cloud-v1') {
       url = `https://api.alquran.cloud/v1/ayah/${ayahKey}/${apiResourceId}`;
+    } else if (apiSource === 'quran-com-v4' && category === 'translation') {
+      url = `https://api.quran.com/api/v4/quran/translations/${apiResourceId}?verse_key=${encodeURIComponent(ayahKey)}`;
     } else if (apiSource === 'quran-com-v4') {
       url = `https://api.quran.com/api/v4/tafsirs/${apiResourceId}/by_ayah/${ayahKey}`;
     } else {
@@ -214,10 +228,13 @@ async function fetchEndpointText(
     let raw = '';
     if (apiSource === 'alquran-cloud-v1') {
       const json = (await res.json()) as {data?: {text?: string}};
-      raw = json.data?.text ?? '';
+      raw = typeof json.data?.text === 'string' ? json.data.text : '';
+    } else if (category === 'translation') {
+      const json = (await res.json()) as {translations?: Array<{text?: string}>};
+      raw = typeof json.translations?.[0]?.text === 'string' ? json.translations[0].text : '';
     } else {
       const json = (await res.json()) as {tafsir?: {text?: string}};
-      raw = json.tafsir?.text ?? '';
+      raw = typeof json.tafsir?.text === 'string' ? json.tafsir.text : '';
     }
 
     const cleaned = sanitizeTafsirHtmlToText(raw);
@@ -260,14 +277,17 @@ export const tafsirRepository = {
     const id = `${sourceId}:${ayahKey}`;
     const cached = await db.tafsirEntries.get(id);
     if (cached) {
-      // Re-sanitize legacy cached entries that might still contain raw HTML tags or entities
+      // Re-sanitize legacy cached entries and purge poisoned empty entries
       const cleanedText = sanitizeTafsirHtmlToText(cached.text);
-      if (cleanedText && cleanedText !== cached.text) {
+      if (!cleanedText) {
+        await db.tafsirEntries.delete(id).catch(() => {});
+      } else if (cleanedText !== cached.text) {
         const repaired = {...cached, text: cleanedText};
         await db.tafsirEntries.put(repaired).catch(() => {});
         return {entry: repaired, errorKind: null};
+      } else {
+        return {entry: cached, errorKind: null};
       }
-      return {entry: cached, errorKind: null};
     }
 
     if (options.allowNetwork === false) return {entry: null, errorKind: null};
@@ -285,11 +305,17 @@ export const tafsirRepository = {
 
     let lastError: TafsirErrorKind = 'empty';
     for (const ep of endpoints) {
-      const result = await fetchEndpointText(ep.apiSource, ep.apiResourceId, ayahKey, options.signal);
+      const result = await fetchEndpointText(
+        ep.apiSource,
+        source.category,
+        ep.apiResourceId,
+        ayahKey,
+        options.signal
+      );
       if (result.errorKind === 'aborted') {
         return {entry: null, errorKind: 'aborted'};
       }
-      if (result.text) {
+      if (result.text.trim().length > 0) {
         const [surahStr, ayahStr] = ayahKey.split(':');
         const record: TafsirEntryRecord = {
           id,

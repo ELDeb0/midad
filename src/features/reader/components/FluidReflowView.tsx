@@ -291,13 +291,15 @@ export const FluidReflowView: React.FC<FluidReflowViewProps> = ({
 
                       {/* Optional interleaved Lora English translation */}
                       {typography.showTranslation && transText && (
-                        <p
-                          dir="ltr"
-                          className="bidi-ltr font-translation text-left leading-relaxed text-ink-secondary"
-                          style={{fontSize: `${0.96 * typography.translationFontScale}rem`}}
-                        >
-                          {transText}
-                        </p>
+                        <div dir="ltr" className="bidi-ltr text-left space-y-1">
+                          <p
+                            className="font-translation leading-relaxed text-ink-secondary"
+                            style={{fontSize: `${0.96 * typography.translationFontScale}rem`}}
+                          >
+                            {transText}
+                          </p>
+                          <p className="text-[11px] text-ink-muted">Saheeh International</p>
+                        </div>
                       )}
 
                       {/* Inline quick tafsir drawer */}

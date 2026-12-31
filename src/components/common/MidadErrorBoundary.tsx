@@ -72,6 +72,14 @@ export class MidadErrorBoundary extends React.Component<
               إعادة تحميل التطبيق
             </button>
           </div>
+          <div className="pt-1">
+            <a
+              href="/feedback?ref=%2Ferror"
+              className="inline-flex min-h-[44px] items-center justify-center px-3 text-xs text-ink-muted hover:text-accent transition-colors"
+            >
+              الإبلاغ عن خطأ تقني في صندوق الملاحظات
+            </a>
+          </div>
         </div>
       </div>
     );

@@ -38,11 +38,16 @@ import {clipboardBridge, shareBridge} from '../../platform/nativeBridge';
 import {toArabicIndicDigits} from '../../utils/bidi';
 import {SharedPostPrayerTasbih} from './components/SharedPostPrayerTasbih';
 
+export interface AdhkarToastAction {
+  label: string;
+  onAction: () => void;
+}
+
 export interface AdhkarPageProps {
   initialCategoryId?: AdhkarCategoryId | null;
   recommendedCategoryId?: AdhkarCategoryId | null;
   onSelectCategory: (categoryId: AdhkarCategoryId | null) => void;
-  onToast?: (msg: string) => void;
+  onToast?: (msg: string, action?: AdhkarToastAction) => void;
 }
 
 type ReadingViewMode = 'card' | 'list';
@@ -159,6 +164,7 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
   const [showTasbihMode, setShowTasbihMode] = useState(false);
   const [cardIndex, setCardIndex] = useState(0);
   const [indexDrawerOpen, setIndexDrawerOpen] = useState(false);
+  const [confirmResetAllOpen, setConfirmResetAllOpen] = useState(false);
   const [pulseRing, setPulseRing] = useState(false);
 
   const swipeStartRef = useRef<{x: number; y: number} | null>(null);
@@ -171,8 +177,18 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
     setShowTasbihMode(false);
     setCardIndex(0);
     setIndexDrawerOpen(false);
+    setConfirmResetAllOpen(false);
     setShowRemainingOnly(false);
   }, [initialCategoryId]);
+
+  useEffect(() => {
+    if (!confirmResetAllOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmResetAllOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmResetAllOpen]);
 
   useEffect(() => {
     return () => {
@@ -327,13 +343,46 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
     [activeCategory?.titleAr, onToast]
   );
 
+  const handleResetSingleItem = useCallback(
+    async (item: DhikrItem) => {
+      if (!activeCategory) return;
+      const categoryId = activeCategory.id;
+      const prevCount = activeProgress?.counts[item.id] ?? 0;
+      if (prevCount <= 0) return;
+      if (autoAdvanceTimerRef.current !== null) {
+        window.clearTimeout(autoAdvanceTimerRef.current);
+      }
+
+      const cleared = await saveAdhkarCount(categoryId, item.id, 0);
+      setActiveProgress(cleared);
+      setTodayProgress((prev) => ({...prev, [categoryId]: cleared}));
+
+      onToast?.('تم تصفير العداد', {
+        label: 'تراجع',
+        onAction: () => {
+          void saveAdhkarCount(categoryId, item.id, prevCount).then((restored) => {
+            setActiveProgress((curr) =>
+              curr && curr.categoryId === categoryId ? restored : curr
+            );
+            setTodayProgress((prev) => ({...prev, [categoryId]: restored}));
+          });
+        },
+      });
+    },
+    [activeCategory, activeProgress, onToast]
+  );
+
   const handleResetCategory = useCallback(async () => {
     if (!activeCategory) return;
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+    }
     const cleared = await resetAdhkarCategory(activeCategory.id);
     setActiveProgress(cleared);
     setTodayProgress((prev) => ({...prev, [activeCategory.id]: cleared}));
     setCardIndex(0);
-    onToast?.('أُعيد ضبط عدّاد اليوم لهذا الباب');
+    setConfirmResetAllOpen(false);
+    onToast?.('تم تصفير جميع العدّادات لهذا الباب');
   }, [activeCategory, onToast]);
 
   // ---- Category Reader View ----
@@ -372,24 +421,27 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
 
           <div className="flex items-center gap-1.5">
             {!showTasbihMode && (
-              <button
-                type="button"
-                onClick={() => setIndexDrawerOpen(true)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-hairline bg-sheet px-3 text-[12px] text-ink-secondary hover:text-ink cursor-pointer"
-              >
-                <List className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-                <span>فهرس الأذكار</span>
-              </button>
-            )}
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIndexDrawerOpen(true)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-hairline bg-sheet px-3 text-[12px] text-ink-secondary hover:text-ink cursor-pointer"
+                >
+                  <List className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                  <span>فهرس الأذكار</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => void handleResetCategory()}
-              aria-label="إعادة اليوم"
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-hairline text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink cursor-pointer"
-            >
-              <RotateCcw className="h-4 w-4" strokeWidth={1.45} />
-            </button>
+                <button
+                  type="button"
+                  disabled={ratio.doneSteps === 0}
+                  onClick={() => setConfirmResetAllOpen(true)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-hairline bg-sheet px-3 text-[12px] font-medium text-ink-secondary transition-colors hover:border-[var(--midad-accent)] hover:text-accent disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                  <span>تصفير الكل</span>
+                </button>
+              </>
+            )}
           </div>
         </header>
 
@@ -695,46 +747,61 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
               {currentItem.virtueAr && <p className="text-ink-muted">{currentItem.virtueAr}</p>}
             </div>
 
-            {/* Prev / Copy / Share / Next */}
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
-              <button
-                type="button"
-                disabled={safeCardIndex <= 0}
-                onClick={() => setCardIndex((i) => Math.max(0, i - 1))}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-hairline px-3.5 text-[12px] text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer"
+            {/* Unified Action Bar (Copy / Share / Reset) + Prev / Next */}
+            <div className="pt-3 border-t border-hairline space-y-3">
+              <div
+                role="group"
+                aria-label="إجراءات الذكر"
+                className="grid grid-cols-3 gap-2"
               >
-                <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
-                <span>السابق</span>
-              </button>
-
-              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => void handleCopyItem(currentItem)}
-                  aria-label="نسخ الذكر"
-                  className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-full border border-hairline text-ink-secondary hover:text-ink cursor-pointer"
+                  className="inline-flex min-h-[46px] sm:min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas/65 px-2.5 text-[12px] font-medium text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink cursor-pointer"
                 >
-                  <Copy className="h-4 w-4" strokeWidth={1.45} />
+                  <Copy className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                  <span>نسخ</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleShareItem(currentItem)}
-                  aria-label="مشاركة الذكر"
-                  className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-full border border-hairline text-ink-secondary hover:text-ink cursor-pointer"
+                  className="inline-flex min-h-[46px] sm:min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas/65 px-2.5 text-[12px] font-medium text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink cursor-pointer"
                 >
-                  <Share2 className="h-4 w-4" strokeWidth={1.45} />
+                  <Share2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                  <span>مشاركة</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={currentCount <= 0}
+                  onClick={() => void handleResetSingleItem(currentItem)}
+                  className="inline-flex min-h-[46px] sm:min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas/65 px-2.5 text-[12px] font-medium text-ink-secondary transition-colors hover:border-[var(--midad-accent)] hover:text-accent disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                  <span>تصفير</span>
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={safeCardIndex >= items.length - 1}
-                onClick={() => setCardIndex((i) => Math.min(items.length - 1, i + 1))}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--midad-accent)]/50 bg-accent-soft px-3.5 text-[12px] font-medium text-accent disabled:opacity-35 cursor-pointer"
-              >
-                <span>التالي</span>
-                <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
-              </button>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={safeCardIndex <= 0}
+                  onClick={() => setCardIndex((i) => Math.max(0, i - 1))}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-hairline px-4 text-[12px] text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer"
+                >
+                  <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
+                  <span>السابق</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={safeCardIndex >= items.length - 1}
+                  onClick={() => setCardIndex((i) => Math.min(items.length - 1, i + 1))}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--midad-accent)]/50 bg-accent-soft px-4 text-[12px] font-medium text-accent disabled:opacity-35 cursor-pointer"
+                >
+                  <span>التالي</span>
+                  <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+              </div>
             </div>
           </article>
         ) : (
@@ -786,39 +853,39 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
                       <p className="mt-3 text-[12px] leading-relaxed text-ink-muted">{item.noteAr}</p>
                     )}
 
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5 border-t border-hairline pt-4">
-                      <button
-                        type="button"
-                        onClick={() => void handleStepTap(item, false)}
-                        className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-[13px] font-medium transition-colors cursor-pointer ${
-                          isDone
-                            ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
-                            : 'border-hairline-strong bg-canvas text-ink hover:border-[var(--midad-accent)]'
-                        }`}
-                      >
-                        {isDone ? (
-                          <>
-                            <Check className="h-4 w-4 text-accent" strokeWidth={1.7} />
-                            <span>تمّ الذكر</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="font-mono-tabular text-accent">
-                              {doneCount}/{item.repeatCount}
-                            </span>
-                            <span>تسبيح</span>
-                          </>
-                        )}
-                      </button>
+                    <div className="mt-5 space-y-3 border-t border-hairline pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleStepTap(item, false)}
+                          className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-[13px] font-medium transition-colors cursor-pointer ${
+                            isDone
+                              ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
+                              : 'border-hairline-strong bg-canvas text-ink hover:border-[var(--midad-accent)]'
+                          }`}
+                        >
+                          {isDone ? (
+                            <>
+                              <Check className="h-4 w-4 text-accent" strokeWidth={1.7} />
+                              <span>تمّ الذكر</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="font-mono-tabular text-accent">
+                                {doneCount}/{item.repeatCount}
+                              </span>
+                              <span>تسبيح</span>
+                            </>
+                          )}
+                        </button>
 
-                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() =>
                             setOpenSourceIds((prev) => ({...prev, [item.id]: !prev[item.id]}))
                           }
                           aria-expanded={sourceOpen}
-                          className="inline-flex min-h-[42px] items-center gap-1 rounded-full border border-hairline px-3 text-[12px] text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-hairline px-3.5 text-[12px] text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
                         >
                           <span>المصدر</span>
                           <ChevronDown
@@ -828,23 +895,39 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
                             strokeWidth={1.45}
                           />
                         </button>
+                      </div>
 
+                      <div
+                        role="group"
+                        aria-label="نسخ ومشاركة وتصفير"
+                        className="grid grid-cols-3 gap-2"
+                      >
                         <button
                           type="button"
                           onClick={() => void handleCopyItem(item)}
-                          aria-label="نسخ الذكر"
-                          className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-full border border-hairline text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas/65 px-2.5 text-[12px] font-medium text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink cursor-pointer"
                         >
-                          <Copy className="h-4 w-4" strokeWidth={1.45} />
+                          <Copy className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                          <span>نسخ</span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => void handleShareItem(item)}
-                          aria-label="مشاركة الذكر"
-                          className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-full border border-hairline text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas/65 px-2.5 text-[12px] font-medium text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink cursor-pointer"
                         >
-                          <Share2 className="h-4 w-4" strokeWidth={1.45} />
+                          <Share2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                          <span>مشاركة</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={doneCount <= 0}
+                          onClick={() => void handleResetSingleItem(item)}
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas/65 px-2.5 text-[12px] font-medium text-ink-secondary transition-colors hover:border-[var(--midad-accent)] hover:text-accent disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                          <span>تصفير</span>
                         </button>
                       </div>
                     </div>
@@ -947,6 +1030,51 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
                   );
                 })}
               </ul>
+            </div>
+          </div>
+        )}
+
+        {/* Custom Theme-Matched Reset All Confirmation Modal */}
+        {confirmResetAllOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reset-all-adhkar-title"
+            onClick={() => setConfirmResetAllOpen(false)}
+            className="fixed inset-0 z-layer-modal flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl border border-hairline-strong bg-sheet p-6 space-y-4 shadow-2xl"
+            >
+              <div className="space-y-1.5">
+                <h2
+                  id="reset-all-adhkar-title"
+                  className="font-editorial text-xl font-medium text-ink"
+                >
+                  تصفير جميع عدّادات {activeCategory.titleAr}
+                </h2>
+                <p className="text-xs leading-relaxed text-ink-secondary">
+                  سيتم إعادة ضبط عدّادات جميع الأذكار في هذا الباب لليوم إلى الصفر. هل تريد المتابعة؟
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetAllOpen(false)}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-hairline bg-canvas px-4 text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleResetCategory()}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[var(--midad-accent)] px-5 text-xs font-medium text-[var(--midad-on-accent)] hover:opacity-90 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  <span>تصفير الكل</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

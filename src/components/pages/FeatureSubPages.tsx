@@ -81,6 +81,7 @@ export const RecitersPage: React.FC<
     onSetReciterId: (id: string) => void;
     onToggleAutoTurnPage: () => void;
     onToggleNormalizeVolume: () => void;
+    onOpenFeedback?: () => void;
   }
 > = ({
   activeReciterId,
@@ -90,6 +91,7 @@ export const RecitersPage: React.FC<
   onSetReciterId,
   onToggleAutoTurnPage,
   onToggleNormalizeVolume,
+  onOpenFeedback,
   onBack,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -241,6 +243,18 @@ export const RecitersPage: React.FC<
           onSaved={() => showToast('حُفظت معايرة تزامن الآيات على جهازك بنجاح')}
           onToast={showToast}
         />
+      )}
+
+      {onOpenFeedback && (
+        <div className="pt-2 border-t border-hairline flex justify-center">
+          <button
+            type="button"
+            onClick={onOpenFeedback}
+            className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg text-xs text-ink-muted hover:text-accent transition-colors cursor-pointer"
+          >
+            <span>الإبلاغ عن خطأ في التلاوة أو اقتراح قارئ</span>
+          </button>
+        </div>
       )}
 
       {toast && (

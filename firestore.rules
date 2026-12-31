@@ -246,6 +246,46 @@ service cloud.firestore {
         && data.syncedAt == request.time;
     }
 
+    function isValidFeedbackDoc(data) {
+      return data.keys().hasAll([
+          'type', 'subject', 'message', 'userId',
+          'senderName', 'contactEmail', 'senderGender', 'emailVerified',
+          'contextRef', 'appVersion', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'type', 'subject', 'message', 'userId',
+          'senderName', 'contactEmail', 'senderGender', 'emailVerified',
+          'contextRef', 'appVersion', 'status', 'createdAt'
+        ])
+        && data.type in ['complaint', 'suggestion', 'bug', 'content_correction']
+        && data.subject is string
+        && data.subject.size() >= 4
+        && data.subject.size() <= 100
+        && data.message is string
+        && data.message.size() >= 15
+        && data.message.size() <= 1500
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.senderName is string
+        && data.senderName.size() >= 2
+        && data.senderName.size() <= 80
+        && data.contactEmail is string
+        && data.contactEmail.size() >= 3
+        && data.contactEmail.size() <= 120
+        && request.auth.token.email is string
+        && data.contactEmail == request.auth.token.email
+        && data.senderGender in ['male', 'female', 'unspecified']
+        && data.emailVerified is bool
+        && data.emailVerified == (request.auth.token.email_verified == true)
+        && data.contextRef is string
+        && data.contextRef.size() <= 120
+        && data.appVersion is string
+        && data.appVersion.size() >= 1
+        && data.appVersion.size() <= 20
+        && data.status == 'new'
+        && data.createdAt == request.time;
+    }
+
     // --- User profile (PII strictly owner-only, zero privilege escalation) ---
     match /users/{uid} {
       allow get: if isOwner(uid) && isValidId(uid);
@@ -336,6 +376,15 @@ service cloud.firestore {
           && incoming().localId == existing().localId;
         allow delete: if isOwner(uid) && isValidId(uid) && isValidId(docId);
       }
+    }
+
+    // --- Write-only Authenticated Complaints & Suggestions drop box ---
+    match /feedback/{docId} {
+      // STRICTLY PRIVATE: nobody on the client can list, read, edit, or delete submissions!
+      allow read, update, delete: if false;
+
+      // Signed-in user only + exact token claims & strict schema validation:
+      allow create: if isSignedIn() && isValidId(docId) && isValidFeedbackDoc(incoming());
     }
   }
 }

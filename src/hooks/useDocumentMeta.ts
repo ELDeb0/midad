@@ -147,6 +147,13 @@ export function resolveRouteMeta(input: DocumentMetaInput): {
       canonicalPath = '/auth/action';
       robots = 'noindex, nofollow';
       break;
+    case 'feedback':
+      title = `صندوق الشكاوى والاقتراحات | ${SITE_NAME_AR}`;
+      description =
+        'أرسل شكوى أو اقتراحاً أو بلاغاً عن خطأ تقني أو تصحيح نص لإدارة مِداد بخصوصية تامة.';
+      canonicalPath = '/feedback';
+      robots = 'noindex, nofollow';
+      break;
     case 'notFound':
       title = `الصفحة غير موجودة | ${SITE_NAME_AR}`;
       description = 'الرابط المطلوب غير موجود، يمكنك العودة مباشرة إلى المصحف الشريف أو الرئيسية.';

@@ -388,11 +388,12 @@ export const AnimatedTasbih: React.FC<AnimatedTasbihProps> = ({
 
         <button
           type="button"
+          disabled={totalDone === 0}
           onClick={handleReset}
-          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-hairline px-3.5 text-[12px] text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-hairline px-3.5 text-[12px] text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
         >
           <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.45} />
-          <span>إعادة</span>
+          <span>تصفير</span>
         </button>
 
         <button

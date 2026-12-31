@@ -79,4 +79,5 @@ export type AppView =
   | 'account'
   | 'forgotPassword'
   | 'authAction'
+  | 'feedback'
   | 'notFound';

@@ -33,13 +33,16 @@ import {
   type GenderOption,
 } from './utils/accountValidation';
 import {formatMushafNumber} from '../../utils';
+import {sanitizeSafeInternalRedirect} from '../../router/midadRouter';
 
 type AuthTab = 'signin' | 'signup' | 'reset';
 
 interface AccountPageProps {
   useArabicIndic: boolean;
   initialTab?: AuthTab;
+  redirectTo?: string;
   onBack: () => void;
+  onRedirect?: (path: string) => void;
   onOpenForgotPassword?: (prefillEmail?: string) => void;
   onContinueReading?: () => void;
   onSettingsSynced?: () => void;
@@ -71,7 +74,9 @@ function formatLastSync(ts: number | null, useArabicIndic: boolean): string {
 export const AccountPage: React.FC<AccountPageProps> = ({
   useArabicIndic,
   initialTab,
+  redirectTo,
   onBack,
+  onRedirect,
   onOpenForgotPassword,
   onContinueReading,
   onSettingsSynced,
@@ -109,6 +114,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   };
 
   const [tab, setTab] = useState<AuthTab>(resolveTabFromLocation);
+
+  const safeRedirect = useMemo(() => {
+    const raw =
+      redirectTo ??
+      (typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('redirect')
+        : undefined);
+    return sanitizeSafeInternalRedirect(raw);
+  }, [redirectTo]);
 
   useEffect(() => {
     if (initialTab) {
@@ -248,6 +262,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       failedAttemptsRef.current = 0;
       setSignInPassword('');
       onSettingsSynced?.();
+      if (safeRedirect && onRedirect) {
+        onRedirect(safeRedirect);
+        return;
+      }
       if (res.messageAr) showToast(res.messageAr);
     } catch {
       setSignInError('حدث تعذّر غير متوقع؛ يرجى المحاولة مرة أخرى.');
@@ -316,6 +334,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       setSignUpPassword('');
       setSignUpConfirm('');
       onSettingsSynced?.();
+      if (safeRedirect && onRedirect) {
+        onRedirect(safeRedirect);
+        return;
+      }
       if (res.messageAr) showToast(res.messageAr);
     } catch {
       setSignUpErrors({form: 'حدث تعذّر غير متوقع؛ يرجى المحاولة مرة أخرى.'});

@@ -1,5 +1,5 @@
 import {db} from '../db/schema';
-import {TAFSIR_SOURCES} from './tafsirRepository';
+import {TAFSIR_SOURCES, sanitizeTafsirHtmlToText} from './tafsirRepository';
 import {audioRepository, AUDIO_CACHE_NAME} from './audioRepository';
 import {reciterCatalog} from './reciterCatalog';
 import {getOrFetchPrayerMonth, loadPrayerSettings} from './prayerService';
@@ -252,19 +252,21 @@ export async function downloadTafsirPack(
           const json = (await res.json()) as {
             data?: {ayahs?: Array<{numberInSurah: number; text: string}>};
           };
-          const entries = (json.data?.ayahs ?? []).map((a) => ({
-            id: `${packId}:${s}:${a.numberInSurah}`,
-            sourceId: packId,
-            category: source.category,
-            ayahKey: `${s}:${a.numberInSurah}`,
-            surahNumber: s,
-            ayahNumber: a.numberInSurah,
-            text: a.text.trim(),
-            language: source.language,
-            direction: source.direction,
-            attribution: source.attributionNote,
-            cachedAt: Date.now(),
-          }));
+          const entries = (json.data?.ayahs ?? [])
+            .map((a) => ({
+              id: `${packId}:${s}:${a.numberInSurah}`,
+              sourceId: packId,
+              category: source.category,
+              ayahKey: `${s}:${a.numberInSurah}`,
+              surahNumber: s,
+              ayahNumber: a.numberInSurah,
+              text: sanitizeTafsirHtmlToText(a.text),
+              language: source.language,
+              direction: source.direction,
+              attribution: source.attributionNote,
+              cachedAt: Date.now(),
+            }))
+            .filter((e) => e.text.length > 0);
           if (entries.length > 0) {
             await db.tafsirEntries.bulkPut(entries).catch(() => {});
           }
@@ -288,23 +290,25 @@ export async function downloadTafsirPack(
           const json = (await res.json()) as {
             tafsirs?: Array<{verse_key: string; text: string}>;
           };
-          const entries = (json.tafsirs ?? []).map((t) => {
-            const [sNum, aNum] = t.verse_key.split(':').map(Number);
-            const cleanText = t.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-            return {
-              id: `${packId}:${t.verse_key}`,
-              sourceId: packId,
-              category: source.category,
-              ayahKey: t.verse_key,
-              surahNumber: sNum || s,
-              ayahNumber: aNum || 1,
-              text: cleanText,
-              language: source.language,
-              direction: source.direction,
-              attribution: source.attributionNote,
-              cachedAt: Date.now(),
-            };
-          });
+          const entries = (json.tafsirs ?? [])
+            .map((t) => {
+              const [sNum, aNum] = t.verse_key.split(':').map(Number);
+              const cleanText = sanitizeTafsirHtmlToText(t.text);
+              return {
+                id: `${packId}:${t.verse_key}`,
+                sourceId: packId,
+                category: source.category,
+                ayahKey: t.verse_key,
+                surahNumber: sNum || s,
+                ayahNumber: aNum || 1,
+                text: cleanText,
+                language: source.language,
+                direction: source.direction,
+                attribution: source.attributionNote,
+                cachedAt: Date.now(),
+              };
+            })
+            .filter((e) => e.text.length > 0);
           if (entries.length > 0) {
             await db.tafsirEntries.bulkPut(entries).catch(() => {});
           }

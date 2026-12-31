@@ -1,10 +1,8 @@
 import {
-  computeAutoFitFontSize,
+  computeShareCardVerticalLayout,
   getAspectSpec,
   getTemplateSpec,
   hexToRgba,
-  truncateExcerpt,
-  wrapTextLines,
   type ShareAspectRatio,
   type ShareTemplateId,
   type ShareTextAlign,
@@ -23,7 +21,6 @@ export interface RenderShareCardOptions {
   showTafsir: boolean;
   tafsirText?: string;
   tafsirSourceName?: string;
-  showSignature: boolean;
 }
 
 const QURAN_FONT_STACK = '"Amiri Quran", "KFGQPC Uthmanic Script HAFS", "Amiri", serif';
@@ -33,7 +30,7 @@ const LATIN_FONT_STACK = '"Lora", Georgia, serif';
 let fontsPreloadedOnce = false;
 
 /**
- * Guarantees Arabic Quranic and editorial webfonts are loaded before Canvas drawing
+ * Guarantees Arabic Quranic, Arabic UI, and Latin editorial webfonts are loaded before Canvas drawing
  * so diacritics and tashkeel never fall back to broken system glyphs on PNG export.
  */
 async function ensureShareFontsLoaded(): Promise<void> {
@@ -45,6 +42,7 @@ async function ensureShareFontsLoaded(): Promise<void> {
         document.fonts.load('400 28px "IBM Plex Sans Arabic"'),
         document.fonts.load('500 28px "IBM Plex Sans Arabic"'),
         document.fonts.load('600 28px "IBM Plex Sans Arabic"'),
+        document.fonts.load('400 24px "Lora"'),
         document.fonts.load('italic 400 28px "Lora"'),
       ]);
       fontsPreloadedOnce = true;
@@ -356,8 +354,8 @@ export async function renderShareCardToCanvas(
 
   // 4. Double hairline editorial manuscript frame
   const pad = tpl.minimalWhitespace
-    ? Math.round(Math.min(W, H) * 0.082)
-    : Math.round(Math.min(W, H) * 0.056);
+    ? Math.round(Math.min(W, H) * 0.072)
+    : Math.round(Math.min(W, H) * 0.054);
   drawManuscriptFrame(
     ctx,
     W,
@@ -369,177 +367,179 @@ export async function renderShareCardToCanvas(
     tpl.minimalWhitespace
   );
 
-  // 5. Safe layout bounds (>= 11% vertical breathing room above & below content stack)
-  const sideInset = tpl.minimalWhitespace ? Math.round(W * 0.12) : Math.round(W * 0.095);
+  // 5. Reserved footer safe zone for the permanently fixed Midad logo & wordmark
+  const sideInset = tpl.minimalWhitespace ? Math.round(W * 0.115) : Math.round(W * 0.09);
   const contentWidth = W - pad * 2 - sideInset * 2;
-  const topSafeY = pad + Math.round(H * 0.105);
-  const footerBaselineY = H - pad - Math.round(H * 0.052);
-  const bottomSafeY = footerBaselineY - Math.round(H * 0.078);
-  const totalAvailableH = Math.max(240, bottomSafeY - topSafeY);
+  const topSafeY = pad + Math.round(H * (tpl.minimalWhitespace ? 0.075 : 0.1));
+  const brandY = H - pad - Math.round(H * 0.044);
+  const footerSafeTopY = brandY - Math.round(H * 0.058);
+  const totalAvailableH = Math.max(240, footerSafeTopY - topSafeY);
 
   // 6. Quiet header ornament centered near top frame
   if (!tpl.minimalWhitespace) {
-    drawMamlukDivider(ctx, W / 2, pad + Math.round(H * 0.055), Math.min(240, contentWidth * 0.34), tpl.accentHex, 0.5);
+    drawMamlukDivider(
+      ctx,
+      W / 2,
+      pad + Math.round(H * 0.054),
+      Math.min(240, contentWidth * 0.34),
+      tpl.accentHex,
+      0.5
+    );
   }
 
-  // 7. Pre-measure optional Tafsir and LTR Translation blocks first so the verse auto-fits cleanly
-  const tafsirMaxChars = aspect.id === '9:16' ? 200 : aspect.id === '16:9' ? 165 : 155;
-  const tafsirClean =
-    options.showTafsir && options.tafsirText ? truncateExcerpt(options.tafsirText, tafsirMaxChars) : '';
-  const tafsirFontPx = aspect.tafsirPx;
-  const tafsirLH = Math.round(tafsirFontPx * 1.72);
-  ctx.direction = 'rtl';
-  ctx.font = `400 ${tafsirFontPx}px ${UI_FONT_STACK}`;
-  const tafsirLines = tafsirClean
-    ? wrapTextLines(tafsirClean, contentWidth * 0.94, (s) => ctx.measureText(s).width)
-    : [];
-  const tafsirSourceH = tafsirLines.length > 0 && options.tafsirSourceName ? Math.round(tafsirFontPx * 1.45) : 0;
-
-  const transMaxChars = aspect.id === '9:16' ? 210 : aspect.id === '16:9' ? 175 : 165;
-  const transClean =
-    options.showTranslation && options.translationText
-      ? truncateExcerpt(options.translationText, transMaxChars)
-      : '';
-  const transFontPx = aspect.translationPx;
-  const transLH = Math.round(transFontPx * 1.56);
-  ctx.direction = 'ltr';
-  ctx.font = `italic 400 ${transFontPx}px ${LATIN_FONT_STACK}`;
-  const transLines = transClean
-    ? wrapTextLines(transClean, contentWidth * 0.92, (s) => ctx.measureText(s).width)
-    : [];
-  const transCreditH = transLines.length > 0 && options.translationCredit ? Math.round(transFontPx * 1.45) : 0;
-
-  const hasExtras = tafsirLines.length > 0 || transLines.length > 0;
-  const dividerBlockH = hasExtras ? 68 : 0;
-  const tafsirBlockH = tafsirLines.length * tafsirLH + tafsirSourceH;
-  const gapBetweenExtras = tafsirLines.length > 0 && transLines.length > 0 ? 28 : 0;
-  const transBlockH = transLines.length * transLH + transCreditH;
-  const extrasTotalH = dividerBlockH + tafsirBlockH + gapBetweenExtras + transBlockH;
-
-  // Reserve a serene portion of vertical budget for citation & verse ornaments
-  const verseBudgetH = Math.max(180, totalAvailableH - extrasTotalH - 72);
+  // 7. Compute non-overlapping sequential layout across Verse, Tafsir (RTL), and Translation (LTR)
   const ornamentWrappedVerse = `﴿\u00A0${options.verseText.trim()}\u00A0﴾`;
-
-  const desiredMaxPx = Math.round(aspect.baseVerseMaxPx * Math.min(1.22, Math.max(0.8, options.textScale)));
-  const fit = computeAutoFitFontSize({
-    text: ornamentWrappedVerse,
-    maxWidth: contentWidth,
-    maxHeight: verseBudgetH,
-    minFontPx: aspect.baseVerseMinPx,
-    maxFontPx: desiredMaxPx,
-    lineHeightMultiplier: aspect.verseLineHeight,
-    measureAtSize: (px, sample) => {
+  const layout = computeShareCardVerticalLayout({
+    aspect,
+    contentWidth,
+    totalAvailableH,
+    verseText: ornamentWrappedVerse,
+    textScale: options.textScale,
+    tafsirText: options.showTafsir ? (options.tafsirText ?? '') : '',
+    hasTafsirSource: Boolean(options.tafsirSourceName),
+    translationText: options.showTranslation ? (options.translationText ?? '') : '',
+    hasTranslationCredit: Boolean(options.translationCredit),
+    measureQuran: (px, sample) => {
       ctx.font = `400 ${px}px ${QURAN_FONT_STACK}`;
+      return ctx.measureText(sample).width;
+    },
+    measureUi: (px, sample) => {
+      ctx.direction = 'rtl';
+      ctx.font = `400 ${px}px ${UI_FONT_STACK}`;
+      return ctx.measureText(sample).width;
+    },
+    measureLatin: (px, sample) => {
+      ctx.direction = 'ltr';
+      ctx.font = `italic 400 ${px}px ${LATIN_FONT_STACK}`;
       return ctx.measureText(sample).width;
     },
   });
 
-  const citationBlockH = Math.round(aspect.citationPx * 1.8) + 28;
-  const verseBlockH = fit.lines.length * fit.lineHeightPx;
-  const stackH = verseBlockH + citationBlockH + extrasTotalH;
-
-  // Vertically center the entire editorial stack inside the safe frame
-  let cursorY = topSafeY + Math.max(0, (totalAvailableH - stackH) / 2) + fit.fontPx * 0.8;
+  // Vertically center the stack strictly inside `[topSafeY, footerSafeTopY]`
+  let cursorY =
+    topSafeY +
+    Math.max(0, (totalAvailableH - layout.totalStackH) / 2) +
+    layout.verseFit.fontPx * 0.82;
 
   // 8. Draw Quranic Verse with crisp Uthmanic diacritics and optional justify
   const centerX = W / 2;
   const rightEdgeX = W / 2 + contentWidth / 2;
   ctx.fillStyle = tpl.inkHex;
-  ctx.font = `400 ${fit.fontPx}px ${QURAN_FONT_STACK}`;
+  ctx.font = `400 ${layout.verseFit.fontPx}px ${QURAN_FONT_STACK}`;
   ctx.textBaseline = 'alphabetic';
 
-  for (let i = 0; i < fit.lines.length; i += 1) {
-    const isLast = i === fit.lines.length - 1;
+  for (let i = 0; i < layout.verseFit.lines.length; i += 1) {
+    const isLast = i === layout.verseFit.lines.length - 1;
     const lineMode: 'center' | 'justify' =
-      options.textAlign === 'justify' && !isLast && fit.lines.length > 1 ? 'justify' : 'center';
-    drawRtlVerseLine(ctx, fit.lines[i], centerX, cursorY, rightEdgeX, contentWidth, lineMode);
-    cursorY += fit.lineHeightPx;
+      options.textAlign === 'justify' && !isLast && layout.verseFit.lines.length > 1
+        ? 'justify'
+        : 'center';
+    drawRtlVerseLine(
+      ctx,
+      layout.verseFit.lines[i],
+      centerX,
+      cursorY,
+      rightEdgeX,
+      contentWidth,
+      lineMode
+    );
+    cursorY += layout.verseFit.lineHeightPx;
   }
 
   // 9. Draw Arabic Citation right beneath verse (`سورة البقرة  •  الآية ٢٥٥`)
-  cursorY += 16;
+  cursorY += layout.citationGap;
   ctx.direction = 'rtl';
   ctx.textAlign = 'center';
   ctx.fillStyle = tpl.accentHex;
   ctx.font = `500 ${aspect.citationPx}px ${UI_FONT_STACK}`;
   ctx.fillText(options.citationText, centerX, cursorY);
-  cursorY += Math.round(aspect.citationPx * 0.9);
+  cursorY += layout.citationBlockH - layout.citationGap;
 
-  // 10. Optional Mamluk divider + Tafsir + LTR Translation
+  // 10. Optional Mamluk divider + Brief Tafsir (RTL) + English Translation (LTR) — strictly independent & non-exclusive
+  const hasExtras = layout.tafsirLines.length > 0 || layout.transLines.length > 0;
   if (hasExtras) {
-    cursorY += 34;
     drawMamlukDivider(
       ctx,
       centerX,
-      cursorY,
+      cursorY + 28,
       Math.min(220, contentWidth * 0.3),
       tpl.accentHex,
       tpl.minimalWhitespace ? 0.25 : 0.45
     );
-    cursorY += 48;
+    cursorY += layout.dividerBlockH;
 
-    if (tafsirLines.length > 0) {
+    if (layout.tafsirLines.length > 0) {
       ctx.direction = 'rtl';
       ctx.textAlign = 'center';
       ctx.fillStyle = tpl.secondaryInkHex;
-      ctx.font = `400 ${tafsirFontPx}px ${UI_FONT_STACK}`;
-      for (const line of tafsirLines) {
+      ctx.font = `400 ${layout.tafsirFontPx}px ${UI_FONT_STACK}`;
+      for (const line of layout.tafsirLines) {
         ctx.fillText(line, centerX, cursorY);
-        cursorY += tafsirLH;
+        cursorY += layout.tafsirLH;
       }
-      if (options.tafsirSourceName) {
-        ctx.fillStyle = hexToRgba(tpl.accentHex, 0.8);
-        ctx.font = `500 ${Math.max(18, tafsirFontPx - 7)}px ${UI_FONT_STACK}`;
+      if (options.tafsirSourceName && layout.tafsirSourceH > 0) {
+        ctx.fillStyle = hexToRgba(tpl.accentHex, 0.82);
+        ctx.font = `500 ${Math.max(15, layout.tafsirFontPx - 6)}px ${UI_FONT_STACK}`;
         ctx.fillText(`— ${options.tafsirSourceName}`, centerX, cursorY - 2);
-        cursorY += tafsirSourceH;
+        cursorY += layout.tafsirSourceH;
       }
-      cursorY += gapBetweenExtras;
+      if (layout.transLines.length > 0 && layout.gapBetweenExtras > 0) {
+        // Subtle editorial hairline rule between Arabic Tafsir and English Translation
+        const ruleW = Math.min(110, contentWidth * 0.16);
+        const ruleY = cursorY + layout.gapBetweenExtras * 0.22;
+        ctx.save();
+        ctx.strokeStyle = hexToRgba(tpl.accentHex, 0.28);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(centerX - ruleW / 2, ruleY);
+        ctx.lineTo(centerX + ruleW / 2, ruleY);
+        ctx.stroke();
+        ctx.restore();
+        cursorY += layout.gapBetweenExtras;
+      }
     }
 
-    if (transLines.length > 0) {
+    if (layout.transLines.length > 0) {
       ctx.direction = 'ltr';
       ctx.textAlign = 'center';
       ctx.fillStyle = tpl.secondaryInkHex;
-      ctx.font = `italic 400 ${transFontPx}px ${LATIN_FONT_STACK}`;
-      for (const line of transLines) {
+      ctx.font = `italic 400 ${layout.transFontPx}px ${LATIN_FONT_STACK}`;
+      for (const line of layout.transLines) {
         ctx.fillText(line, centerX, cursorY);
-        cursorY += transLH;
+        cursorY += layout.transLH;
       }
-      if (options.translationCredit) {
-        ctx.fillStyle = hexToRgba(tpl.secondaryInkHex, 0.72);
-        ctx.font = `400 ${Math.max(16, transFontPx - 8)}px ${LATIN_FONT_STACK}`;
+      if (options.translationCredit && layout.transCreditH > 0) {
+        ctx.fillStyle = hexToRgba(tpl.secondaryInkHex, 0.74);
+        ctx.font = `400 ${Math.max(14, layout.transFontPx - 7)}px ${LATIN_FONT_STACK}`;
         ctx.fillText(`— ${options.translationCredit}`, centerX, cursorY - 2);
       }
     }
   }
 
-  // 11. Optional quiet Midad signature anchored at bottom center
-  if (options.showSignature) {
-    const emblemSize = aspect.id === '9:16' ? 36 : 30;
-    const labelPx = aspect.id === '9:16' ? 24 : 21;
-    const brandY = H - pad - Math.round(H * 0.044);
+  // 11. Permanently fixed Midad emblem + wordmark anchored in reserved bottom footer safe zone
+  const emblemSize = aspect.id === '9:16' ? 36 : 30;
+  const labelPx = aspect.id === '9:16' ? 24 : 21;
 
-    ctx.direction = 'rtl';
-    ctx.font = `600 ${labelPx}px ${UI_FONT_STACK}`;
-    const labelW = ctx.measureText('مِداد').width;
-    const gap = 10;
-    const totalBrandW = emblemSize + gap + labelW;
-    const startX = W / 2 + totalBrandW / 2;
+  ctx.direction = 'rtl';
+  ctx.font = `600 ${labelPx}px ${UI_FONT_STACK}`;
+  const labelW = ctx.measureText('مِداد').width;
+  const gap = 10;
+  const totalBrandW = emblemSize + gap + labelW;
+  const startX = W / 2 + totalBrandW / 2;
 
-    drawMidadEmblem(
-      ctx,
-      startX - emblemSize / 2,
-      brandY - Math.round(labelPx * 0.25),
-      emblemSize,
-      tpl.inkHex,
-      tpl.accentHex,
-      0.78
-    );
+  drawMidadEmblem(
+    ctx,
+    startX - emblemSize / 2,
+    brandY - Math.round(labelPx * 0.25),
+    emblemSize,
+    tpl.inkHex,
+    tpl.accentHex,
+    0.84
+  );
 
-    ctx.textAlign = 'right';
-    ctx.fillStyle = hexToRgba(tpl.inkHex, 0.74);
-    ctx.fillText('مِداد', startX - emblemSize - gap, brandY + 2);
-  }
+  ctx.textAlign = 'right';
+  ctx.fillStyle = hexToRgba(tpl.inkHex, 0.8);
+  ctx.fillText('مِداد', startX - emblemSize - gap, brandY + 2);
 
   ctx.restore();
 }

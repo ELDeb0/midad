@@ -25,6 +25,7 @@ interface SettingsViewProps {
   onReloadSettings?: () => void;
   onOpenReader?: () => void;
   onOpenAccount?: () => void;
+  onOpenFeedback?: () => void;
   onToast?: (message: string) => void;
 }
 
@@ -70,6 +71,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onReloadSettings,
   onOpenReader,
   onOpenAccount,
+  onOpenFeedback,
   onToast,
 }) => {
   const [editions, setEditions] = useState<QuranEdition[]>([]);
@@ -486,6 +488,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             editions={editions}
             activeEditionId={settings.activeEditionId}
             useArabicIndic={settings.typography.useArabicIndicNumerals}
+            onOpenFeedback={onOpenFeedback}
           />
         </div>
       )}

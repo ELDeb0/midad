@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlignCenter,
   AlignJustify,
@@ -6,10 +6,12 @@ import {
   ChevronDown,
   Copy,
   Download,
+  Loader2,
+  RotateCcw,
   Share2,
 } from 'lucide-react';
 import {clipboardBridge, shareBridge} from '../../../platform/nativeBridge';
-import {quranRepository, tafsirRepository} from '../../../services';
+import {quranRepository, tafsirRepository, getTranslationErrorMessageAr} from '../../../services';
 import type {AyahRecord} from '../../../types';
 import {CONTEMPLATION_VERSES, formatMushafNumber} from '../../../utils';
 import {buildSharePayload} from '../../workspace/utils/shareFormat';
@@ -54,16 +56,38 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
   const [textScale, setTextScale] = useState(1);
   const [showTranslation, setShowTranslation] = useState(false);
   const [showTafsir, setShowTafsir] = useState(false);
-  const [showSignature, setShowSignature] = useState(true);
 
-  const [tafsirText, setTafsirText] = useState('');
-  const [tafsirSourceName, setTafsirSourceName] = useState('');
-  const [translationText, setTranslationText] = useState('');
+  const [tafsirState, setTafsirState] = useState<{
+    loading: boolean;
+    text: string;
+    sourceName: string;
+    error: string | null;
+  }>({
+    loading: false,
+    text: '',
+    sourceName: 'التفسير الميسر',
+    error: null,
+  });
+
+  const [translationState, setTranslationState] = useState<{
+    loading: boolean;
+    text: string;
+    credit: string;
+    error: string | null;
+  }>({
+    loading: false,
+    text: '',
+    credit: 'Saheeh International',
+    error: null,
+  });
+
   const [copied, setCopied] = useState(false);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const tafsirAbortRef = useRef<AbortController | null>(null);
+  const translationAbortRef = useRef<AbortController | null>(null);
 
   const isPreloaded = Boolean(preloadedAyahs && preloadedAyahs.length > 0);
   const activePreset =
@@ -80,6 +104,7 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
       const lastNum = formatMushafNumber(last.ayahNumber, useArabicIndic);
       return {
         ayahKey: first.ayahKey,
+        ayahKeys: preloadedAyahs.map((a) => a.ayahKey),
         ayahTexts: preloadedAyahs.map((a) => a.textUthmani),
         verseJoined: preloadedAyahs.map((a) => a.textUthmani).join(' '),
         surahNameAr,
@@ -103,6 +128,7 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
     const numAr = formatMushafNumber(aNum, useArabicIndic);
     return {
       ayahKey: activePreset.ayahKey,
+      ayahKeys: [activePreset.ayahKey],
       ayahTexts: [activePreset.textUthmani],
       verseJoined: activePreset.textUthmani,
       surahNameAr: activePreset.surahNameAr,
@@ -114,40 +140,139 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
     };
   }, [isPreloaded, preloadedAyahs, activePreset, useArabicIndic]);
 
-  // Load cached tafsir & translation offline-first (allow network gracefully if missing)
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      const [tf, tr] = await Promise.all([
-        tafsirRepository.getEntry(verseData.ayahKey, activeTafsirId, {allowNetwork: true}),
-        tafsirRepository.getEntry(verseData.ayahKey, 'sahih-en', {allowNetwork: false}),
-      ]);
-      if (!active) return;
-      setTafsirText(tf?.text ?? '');
-      setTafsirSourceName(tafsirRepository.getSource(activeTafsirId)?.nameAr ?? 'التفسير الميسر');
-      setTranslationText(tr?.text || verseData.fallbackTranslation);
-    };
-    void load();
-    return () => {
-      active = false;
-    };
-  }, [verseData.ayahKey, verseData.fallbackTranslation, activeTafsirId]);
+  const ayahKeysSig = verseData.ayahKeys.join(',');
 
-  const buildRenderOptions = () => ({
-    verseText: verseData.verseJoined,
-    citationText: verseData.citationText,
-    templateId,
-    aspectRatio,
-    textAlign,
-    textScale,
-    showTranslation,
-    translationText,
-    translationCredit: 'Saheeh International',
-    showTafsir,
-    tafsirText,
-    tafsirSourceName,
-    showSignature,
-  });
+  const loadTafsir = useCallback(async () => {
+    tafsirAbortRef.current?.abort();
+    const controller = new AbortController();
+    tafsirAbortRef.current = controller;
+
+    const sourceName = tafsirRepository.getSource(activeTafsirId)?.nameAr ?? 'التفسير الميسر';
+    setTafsirState((prev) => ({
+      ...prev,
+      loading: true,
+      sourceName,
+      error: null,
+    }));
+
+    const keys = ayahKeysSig ? ayahKeysSig.split(',') : [];
+    const results = await Promise.allSettled(
+      keys.map((key) =>
+        tafsirRepository.getEntryWithStatus(key, activeTafsirId, {
+          allowNetwork: true,
+          signal: controller.signal,
+        })
+      )
+    );
+    if (controller.signal.aborted) return;
+
+    const texts: string[] = [];
+    let failed = false;
+    for (const r of results) {
+      if (r.status === 'fulfilled') {
+        if (r.value.errorKind === 'aborted') return;
+        const txt = r.value.entry?.text?.trim();
+        if (txt) texts.push(txt);
+        else failed = true;
+      } else {
+        failed = true;
+      }
+    }
+
+    const joined = texts.join(' ');
+    setTafsirState({
+      loading: false,
+      text: joined,
+      sourceName,
+      error: !joined && failed ? 'تعذّر تحميل التفسير حالياً.' : null,
+    });
+  }, [ayahKeysSig, activeTafsirId]);
+
+  const loadTranslation = useCallback(async () => {
+    translationAbortRef.current?.abort();
+    const controller = new AbortController();
+    translationAbortRef.current = controller;
+
+    const credit = tafsirRepository.getSource('sahih-en')?.authorEn ?? 'Saheeh International';
+    setTranslationState((prev) => ({
+      ...prev,
+      loading: true,
+      credit,
+      error: null,
+    }));
+
+    const keys = ayahKeysSig ? ayahKeysSig.split(',') : [];
+    const results = await Promise.allSettled(
+      keys.map((key) =>
+        tafsirRepository.getEntryWithStatus(key, 'sahih-en', {
+          allowNetwork: true,
+          signal: controller.signal,
+        })
+      )
+    );
+    if (controller.signal.aborted) return;
+
+    const texts: string[] = [];
+    let lastErrKind: import('../../../services/tafsirRepository').TafsirErrorKind | null = null;
+    for (const r of results) {
+      if (r.status === 'fulfilled') {
+        if (r.value.errorKind === 'aborted') return;
+        const txt = r.value.entry?.text?.trim();
+        if (txt) texts.push(txt);
+        else if (r.value.errorKind) lastErrKind = r.value.errorKind;
+      } else {
+        lastErrKind = 'http';
+      }
+    }
+
+    const joined = texts.join(' ') || verseData.fallbackTranslation.trim();
+    setTranslationState({
+      loading: false,
+      text: joined,
+      credit,
+      error: !joined ? getTranslationErrorMessageAr(lastErrKind) : null,
+    });
+  }, [ayahKeysSig, verseData.fallbackTranslation]);
+
+  // Parallel independent loading keyed to current verse selection via Promise.allSettled
+  useEffect(() => {
+    void Promise.allSettled([loadTafsir(), loadTranslation()]);
+    return () => {
+      tafsirAbortRef.current?.abort();
+      translationAbortRef.current?.abort();
+    };
+  }, [loadTafsir, loadTranslation]);
+
+  const buildRenderOptions = useCallback(
+    () => ({
+      verseText: verseData.verseJoined,
+      citationText: verseData.citationText,
+      templateId,
+      aspectRatio,
+      textAlign,
+      textScale,
+      showTranslation,
+      translationText: translationState.text,
+      translationCredit: translationState.credit,
+      showTafsir,
+      tafsirText: tafsirState.text,
+      tafsirSourceName: tafsirState.sourceName,
+    }),
+    [
+      verseData.verseJoined,
+      verseData.citationText,
+      templateId,
+      aspectRatio,
+      textAlign,
+      textScale,
+      showTranslation,
+      translationState.text,
+      translationState.credit,
+      showTafsir,
+      tafsirState.text,
+      tafsirState.sourceName,
+    ]
+  );
 
   // Re-render live canvas on every change (exact native pixel dimensions)
   useEffect(() => {
@@ -162,21 +287,7 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    verseData.verseJoined,
-    verseData.citationText,
-    templateId,
-    aspectRatio,
-    textAlign,
-    textScale,
-    showTranslation,
-    translationText,
-    showTafsir,
-    tafsirText,
-    tafsirSourceName,
-    showSignature,
-  ]);
+  }, [buildRenderOptions]);
 
   const formattedTextPayload = useMemo(
     () =>
@@ -186,20 +297,21 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
         firstAyahNumber: verseData.firstAyahNumber,
         lastAyahNumber: verseData.lastAyahNumber,
         includeTafsir: showTafsir,
-        tafsirText,
-        tafsirSource: tafsirSourceName,
+        tafsirText: tafsirState.text,
+        tafsirSource: tafsirState.sourceName,
         includeTranslation: showTranslation,
-        translationText,
-        translationSource: 'Saheeh International',
+        translationText: translationState.text,
+        translationSource: translationState.credit,
         stripTashkeel: false,
       }),
     [
       verseData,
       showTafsir,
-      tafsirText,
-      tafsirSourceName,
+      tafsirState.text,
+      tafsirState.sourceName,
       showTranslation,
-      translationText,
+      translationState.text,
+      translationState.credit,
     ]
   );
 
@@ -506,35 +618,79 @@ export const ShareCardStudio: React.FC<ShareCardStudioProps> = ({
           </div>
         </div>
 
-        {/* Clean Publishing Toggles */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-          <label className="inline-flex items-center gap-2.5 px-3 min-h-[40px] rounded-md border border-hairline bg-sheet cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showTafsir}
-              onChange={(e) => setShowTafsir(e.target.checked)}
-              className="accent-[var(--midad-accent)]"
-            />
-            <span className="text-ink-secondary">إظهار التفسير المختصر</span>
-          </label>
-          <label className="inline-flex items-center gap-2.5 px-3 min-h-[40px] rounded-md border border-hairline bg-sheet cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showTranslation}
-              onChange={(e) => setShowTranslation(e.target.checked)}
-              className="accent-[var(--midad-accent)]"
-            />
-            <span className="text-ink-secondary">إظهار الترجمة</span>
-          </label>
-          <label className="inline-flex items-center gap-2.5 px-3 min-h-[40px] rounded-md border border-hairline bg-sheet cursor-pointer sm:col-span-2">
-            <input
-              type="checkbox"
-              checked={showSignature}
-              onChange={(e) => setShowSignature(e.target.checked)}
-              className="accent-[var(--midad-accent)]"
-            />
-            <span className="text-ink-secondary">إظهار شعار مِداد</span>
-          </label>
+        {/* Independent Tafsir & Translation Toggles (can run simultaneously) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          <div className="rounded-md border border-hairline bg-sheet px-3 py-2.5 space-y-1.5">
+            <label className="flex items-center justify-between gap-2 min-h-[28px] cursor-pointer">
+              <span className="inline-flex items-center gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={showTafsir}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setShowTafsir(checked);
+                    if (checked && !tafsirState.text && !tafsirState.loading) {
+                      void loadTafsir();
+                    }
+                  }}
+                  className="accent-[var(--midad-accent)]"
+                />
+                <span className="text-ink-secondary">إظهار التفسير المختصر</span>
+              </span>
+              {showTafsir && tafsirState.loading && (
+                <Loader2 size={13} strokeWidth={1.6} className="animate-spin text-accent shrink-0" />
+              )}
+            </label>
+            {showTafsir && tafsirState.error && !tafsirState.loading && (
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-hairline text-[11px]">
+                <span className="text-ink-muted">{tafsirState.error}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadTafsir()}
+                  className="inline-flex items-center gap-1 text-accent hover:underline shrink-0 cursor-pointer"
+                >
+                  <RotateCcw size={11} strokeWidth={1.5} />
+                  <span>إعادة المحاولة</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-md border border-hairline bg-sheet px-3 py-2.5 space-y-1.5">
+            <label className="flex items-center justify-between gap-2 min-h-[28px] cursor-pointer">
+              <span className="inline-flex items-center gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={showTranslation}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setShowTranslation(checked);
+                    if (checked && !translationState.text && !translationState.loading) {
+                      void loadTranslation();
+                    }
+                  }}
+                  className="accent-[var(--midad-accent)]"
+                />
+                <span className="text-ink-secondary">إظهار الترجمة</span>
+              </span>
+              {showTranslation && translationState.loading && (
+                <Loader2 size={13} strokeWidth={1.6} className="animate-spin text-accent shrink-0" />
+              )}
+            </label>
+            {showTranslation && translationState.error && !translationState.loading && (
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-hairline text-[11px]">
+                <span className="text-ink-muted">{translationState.error}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadTranslation()}
+                  className="inline-flex items-center gap-1 text-accent hover:underline shrink-0 cursor-pointer"
+                >
+                  <RotateCcw size={11} strokeWidth={1.5} />
+                  <span>إعادة المحاولة</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Export & Share Actions */}

@@ -298,6 +298,255 @@ export function truncateExcerpt(text: string, maxChars: number = 175): string {
 }
 
 /**
+ * Trims wrapped lines cleanly to `maxLines`, adding an editorial ellipsis (`…`) on the final line.
+ */
+export function clampWrappedLines(lines: string[], maxLines: number): string[] {
+  if (maxLines <= 0) return [];
+  if (lines.length <= maxLines) return lines;
+  const clipped = lines.slice(0, maxLines);
+  const last = clipped[maxLines - 1].replace(/[….,;:،]+$/g, '').trim();
+  const parts = last.split(/\s+/).filter(Boolean);
+  if (parts.length > 1) {
+    parts.pop();
+    clipped[maxLines - 1] = `${parts.join(' ')}…`;
+  } else {
+    clipped[maxLines - 1] = `${last}…`;
+  }
+  return clipped;
+}
+
+export interface ShareCardVerticalLayout {
+  verseFit: {fontPx: number; lines: string[]; lineHeightPx: number};
+  citationGap: number;
+  citationBlockH: number;
+  dividerBlockH: number;
+  tafsirLines: string[];
+  tafsirFontPx: number;
+  tafsirLH: number;
+  tafsirSourceH: number;
+  gapBetweenExtras: number;
+  transLines: string[];
+  transFontPx: number;
+  transLH: number;
+  transCreditH: number;
+  totalStackH: number;
+}
+
+/**
+ * Pure vertical budget solver ensuring Verse + Citation + Tafsir + Translation
+ * fit strictly inside `totalAvailableH` above the permanent Midad footer safe zone
+ * across all 4 aspect ratios (`9:16`, `4:5`, `1:1`, `16:9`) without overlap.
+ */
+export function computeShareCardVerticalLayout(params: {
+  aspect: AspectSpec;
+  contentWidth: number;
+  totalAvailableH: number;
+  verseText: string;
+  textScale: number;
+  tafsirText: string;
+  hasTafsirSource: boolean;
+  translationText: string;
+  hasTranslationCredit: boolean;
+  measureQuran: (fontPx: number, sample: string) => number;
+  measureUi: (fontPx: number, sample: string) => number;
+  measureLatin: (fontPx: number, sample: string) => number;
+}): ShareCardVerticalLayout {
+  const {
+    aspect,
+    contentWidth,
+    totalAvailableH,
+    verseText,
+    textScale,
+    tafsirText,
+    hasTafsirSource,
+    translationText,
+    hasTranslationCredit,
+    measureQuran,
+    measureUi,
+    measureLatin,
+  } = params;
+
+  const citationGap = 16;
+  const citationLineH = Math.round(aspect.citationPx * 1.35) + 10;
+  const citationBlockH = citationGap + citationLineH;
+
+  const rawTafsir = tafsirText.trim();
+  const rawTrans = translationText.trim();
+  const hasTafsir = rawTafsir.length > 0;
+  const hasTrans = rawTrans.length > 0;
+  const hasExtras = hasTafsir || hasTrans;
+  const hasBoth = hasTafsir && hasTrans;
+  const dividerBlockH = hasExtras ? 74 : 0;
+
+  const baseTafsirCap =
+    aspect.id === '9:16' ? (hasBoth ? 210 : 240) : aspect.id === '16:9' ? (hasBoth ? 145 : 175) : hasBoth ? 135 : 165;
+  const baseTransCap =
+    aspect.id === '9:16' ? (hasBoth ? 220 : 250) : aspect.id === '16:9' ? (hasBoth ? 155 : 185) : hasBoth ? 145 : 175;
+
+  const desiredMaxVersePx = Math.round(
+    aspect.baseVerseMaxPx * Math.min(1.22, Math.max(0.8, textScale))
+  );
+
+  const extraScales = [1.0, 0.9, 0.82, 0.74, 0.66];
+  const charScales = [1.0, 0.9, 0.78, 0.66, 0.56];
+
+  for (let step = 0; step < extraScales.length; step += 1) {
+    const eScale = extraScales[step];
+    const cScale = charScales[step];
+    const tafsirFontPx = Math.max(17, Math.round(aspect.tafsirPx * eScale));
+    const tafsirLH = Math.round(tafsirFontPx * 1.64);
+    const transFontPx = Math.max(16, Math.round(aspect.translationPx * eScale));
+    const transLH = Math.round(transFontPx * 1.52);
+
+    const tafsirExcerpt = hasTafsir ? truncateExcerpt(rawTafsir, Math.round(baseTafsirCap * cScale)) : '';
+    const tafsirLines = tafsirExcerpt
+      ? wrapTextLines(tafsirExcerpt, contentWidth * 0.94, (s) => measureUi(tafsirFontPx, s))
+      : [];
+    const tafsirSourceH = tafsirLines.length > 0 && hasTafsirSource ? Math.round(tafsirFontPx * 1.38) : 0;
+
+    const transExcerpt = hasTrans ? truncateExcerpt(rawTrans, Math.round(baseTransCap * cScale)) : '';
+    const transLines = transExcerpt
+      ? wrapTextLines(transExcerpt, contentWidth * 0.92, (s) => measureLatin(transFontPx, s))
+      : [];
+    const transCreditH = transLines.length > 0 && hasTranslationCredit ? Math.round(transFontPx * 1.38) : 0;
+
+    const gapBetweenExtras = tafsirLines.length > 0 && transLines.length > 0 ? Math.round(28 * eScale) : 0;
+    const extrasTotalH =
+      dividerBlockH +
+      tafsirLines.length * tafsirLH +
+      tafsirSourceH +
+      gapBetweenExtras +
+      transLines.length * transLH +
+      transCreditH;
+
+    const minVerseBudget = aspect.id === '9:16' ? 210 : 160;
+    const verseBudgetH = totalAvailableH - citationBlockH - extrasTotalH;
+    if (verseBudgetH < minVerseBudget && step < extraScales.length - 1) {
+      continue;
+    }
+
+    const minVersePx =
+      step >= 3 ? Math.max(20, aspect.baseVerseMinPx - 4) : aspect.baseVerseMinPx;
+    const verseFit = computeAutoFitFontSize({
+      text: verseText,
+      maxWidth: contentWidth,
+      maxHeight: Math.max(120, verseBudgetH),
+      minFontPx: minVersePx,
+      maxFontPx: Math.max(minVersePx, desiredMaxVersePx),
+      lineHeightMultiplier: aspect.verseLineHeight,
+      measureAtSize: measureQuran,
+    });
+
+    const verseBlockH = verseFit.lines.length * verseFit.lineHeightPx;
+    const totalStackH = verseBlockH + citationBlockH + extrasTotalH;
+
+    if (totalStackH <= totalAvailableH) {
+      return {
+        verseFit,
+        citationGap,
+        citationBlockH,
+        dividerBlockH,
+        tafsirLines,
+        tafsirFontPx,
+        tafsirLH,
+        tafsirSourceH,
+        gapBetweenExtras,
+        transLines,
+        transFontPx,
+        transLH,
+        transCreditH,
+        totalStackH,
+      };
+    }
+  }
+
+  // Final hard floor guarantee: constrain verse first, then slice/clamp extras strictly inside remaining height
+  const verseBudgetCap = hasExtras
+    ? Math.max(140, Math.round((totalAvailableH - citationBlockH - dividerBlockH) * 0.48))
+    : Math.max(140, totalAvailableH - citationBlockH);
+  const floorVersePx = Math.max(19, aspect.baseVerseMinPx - 6);
+  const verseFit = computeAutoFitFontSize({
+    text: verseText,
+    maxWidth: contentWidth,
+    maxHeight: verseBudgetCap,
+    minFontPx: floorVersePx,
+    maxFontPx: Math.max(floorVersePx, desiredMaxVersePx),
+    lineHeightMultiplier: aspect.verseLineHeight,
+    measureAtSize: measureQuran,
+  });
+
+  const verseBlockH = verseFit.lines.length * verseFit.lineHeightPx;
+  const remainingForExtras = Math.max(0, totalAvailableH - verseBlockH - citationBlockH - dividerBlockH);
+
+  const tafsirFontPx = Math.max(17, Math.round(aspect.tafsirPx * 0.68));
+  const tafsirLH = Math.round(tafsirFontPx * 1.62);
+  const transFontPx = Math.max(16, Math.round(aspect.translationPx * 0.68));
+  const transLH = Math.round(transFontPx * 1.5);
+
+  let tafsirLines = hasTafsir
+    ? wrapTextLines(truncateExcerpt(rawTafsir, baseTafsirCap), contentWidth * 0.94, (s) =>
+        measureUi(tafsirFontPx, s)
+      )
+    : [];
+  let transLines = hasTrans
+    ? wrapTextLines(truncateExcerpt(rawTrans, baseTransCap), contentWidth * 0.92, (s) =>
+        measureLatin(transFontPx, s)
+      )
+    : [];
+
+  let tafsirSourceH = tafsirLines.length > 0 && hasTafsirSource ? Math.round(tafsirFontPx * 1.38) : 0;
+  let transCreditH = transLines.length > 0 && hasTranslationCredit ? Math.round(transFontPx * 1.38) : 0;
+  let gapBetweenExtras = tafsirLines.length > 0 && transLines.length > 0 ? 18 : 0;
+
+  const usableLinesBudget = Math.max(0, remainingForExtras - tafsirSourceH - transCreditH - gapBetweenExtras);
+
+  if (tafsirLines.length > 0 && transLines.length > 0) {
+    const halfBudget = Math.floor(usableLinesBudget / 2);
+    const maxTafsirLines = Math.max(1, Math.floor(halfBudget / tafsirLH));
+    const maxTransLines = Math.max(1, Math.floor((usableLinesBudget - Math.min(tafsirLines.length, maxTafsirLines) * tafsirLH) / transLH));
+    tafsirLines = clampWrappedLines(tafsirLines, maxTafsirLines);
+    transLines = clampWrappedLines(transLines, maxTransLines);
+  } else if (tafsirLines.length > 0) {
+    const maxTafsirLines = Math.max(1, Math.floor(usableLinesBudget / tafsirLH));
+    tafsirLines = clampWrappedLines(tafsirLines, maxTafsirLines);
+  } else if (transLines.length > 0) {
+    const maxTransLines = Math.max(1, Math.floor(usableLinesBudget / transLH));
+    transLines = clampWrappedLines(transLines, maxTransLines);
+  }
+
+  tafsirSourceH = tafsirLines.length > 0 && hasTafsirSource ? Math.round(tafsirFontPx * 1.38) : 0;
+  transCreditH = transLines.length > 0 && hasTranslationCredit ? Math.round(transFontPx * 1.38) : 0;
+  gapBetweenExtras = tafsirLines.length > 0 && transLines.length > 0 ? 18 : 0;
+
+  const totalStackH =
+    verseBlockH +
+    citationBlockH +
+    (tafsirLines.length > 0 || transLines.length > 0 ? dividerBlockH : 0) +
+    tafsirLines.length * tafsirLH +
+    tafsirSourceH +
+    gapBetweenExtras +
+    transLines.length * transLH +
+    transCreditH;
+
+  return {
+    verseFit,
+    citationGap,
+    citationBlockH,
+    dividerBlockH: tafsirLines.length > 0 || transLines.length > 0 ? dividerBlockH : 0,
+    tafsirLines,
+    tafsirFontPx,
+    tafsirLH,
+    tafsirSourceH,
+    gapBetweenExtras,
+    transLines,
+    transFontPx,
+    transLH,
+    transCreditH,
+    totalStackH,
+  };
+}
+
+/**
  * Builds clean lowercase ASCII slug for PNG export filenames, e.g. `midad-al-baqarah-255-story.png`.
  */
 export function buildShareFilename(

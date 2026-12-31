@@ -206,6 +206,49 @@
         "syncedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["localId", "dateKey", "updatedAt", "syncedAt"]
+    },
+    "FeedbackSubmission": {
+      "title": "FeedbackSubmission",
+      "description": "Write-only authenticated user complaint, suggestion, bug report, or content correction stored privately for Midad administrators.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["complaint", "suggestion", "bug", "content_correction"]
+        },
+        "subject": { "type": "string", "minLength": 4, "maxLength": 100 },
+        "message": { "type": "string", "minLength": 15, "maxLength": 1500 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "contactEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "senderGender": {
+          "type": "string",
+          "enum": ["male", "female", "unspecified"]
+        },
+        "emailVerified": { "type": "boolean" },
+        "contextRef": { "type": "string", "maxLength": 120 },
+        "appVersion": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["new"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "type",
+        "subject",
+        "message",
+        "userId",
+        "senderName",
+        "contactEmail",
+        "senderGender",
+        "emailVerified",
+        "contextRef",
+        "appVersion",
+        "status",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -244,6 +287,10 @@
     "/users/{uid}/prayers/{docId}": {
       "schema": { "$ref": "#/entities/PrayerLogSyncDoc" },
       "description": "Owner-only synced daily prayer log and post-prayer tasbih completion."
+    },
+    "/feedback/{docId}": {
+      "schema": { "$ref": "#/entities/FeedbackSubmission" },
+      "description": "Write-only complaints and suggestions drop box; client reads, updates, and deletes are strictly forbidden."
     }
   }
 }

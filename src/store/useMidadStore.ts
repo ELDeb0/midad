@@ -39,6 +39,10 @@ import {
   type ParsedRoute,
   type SettingsSectionId,
 } from '../router/midadRouter';
+import {
+  resolveFeedbackContextInfo,
+  type FeedbackContextInfo,
+} from '../features/feedback/utils/feedbackContext';
 
 const THEME_STORAGE_KEY = 'midad-theme-pref';
 
@@ -133,6 +137,8 @@ interface MidadStoreState {
   settingsSection: SettingsSectionId;
   adhkarCategoryId: string | null;
   authTab: AccountTabId | undefined;
+  authRedirect: string | undefined;
+  feedbackContext: FeedbackContextInfo | null;
   shareTarget: {surah: number; ayah: number} | null;
   railExpanded: boolean;
   focusMode: boolean;
@@ -239,6 +245,15 @@ export const useMidadStore = create<MidadStoreState>((set, get) => ({
   settingsSection: initialRoute.settingsSection ?? 'all',
   adhkarCategoryId: initialRoute.adhkarCategoryId ?? null,
   authTab: initialRoute.authTab,
+  authRedirect: initialRoute.view === 'account' ? initialRoute.redirect : undefined,
+  feedbackContext:
+    initialRoute.view === 'feedback'
+      ? resolveFeedbackContextInfo(
+          initialRoute.feedbackRef,
+          initialRoute.feedbackLabelAr,
+          DEFAULT_SETTINGS.typography.useArabicIndicNumerals
+        )
+      : null,
   shareTarget:
     initialRoute.view === 'share' && initialRoute.surah && initialRoute.ayah
       ? {surah: initialRoute.surah, ayah: initialRoute.ayah}
@@ -281,6 +296,15 @@ export const useMidadStore = create<MidadStoreState>((set, get) => ({
         settingsSection: route.settingsSection ?? (route.view === 'settings' ? 'all' : state.settingsSection),
         adhkarCategoryId: route.view === 'adhkar' ? route.adhkarCategoryId ?? null : state.adhkarCategoryId,
         authTab: route.view === 'account' ? route.authTab : state.authTab,
+        authRedirect: route.view === 'account' ? route.redirect : undefined,
+        feedbackContext:
+          route.view === 'feedback'
+            ? resolveFeedbackContextInfo(
+                route.feedbackRef,
+                route.feedbackLabelAr,
+                state.settings.typography.useArabicIndicNumerals
+              )
+            : null,
         shareTarget:
           route.view === 'share'
             ? route.surah && route.ayah

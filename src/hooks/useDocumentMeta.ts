@@ -133,6 +133,20 @@ export function resolveRouteMeta(input: DocumentMetaInput): {
       canonicalPath = '/account';
       robots = 'noindex, nofollow';
       break;
+    case 'forgotPassword':
+      title = `استعادة كلمة المرور | ${SITE_NAME_AR}`;
+      description =
+        'اطلب رابطاً آمناً لاستعادة كلمة المرور لحسابك في مِداد بهدوء وخصوصية.';
+      canonicalPath = '/forgot-password';
+      robots = 'noindex, nofollow';
+      break;
+    case 'authAction':
+      title = `تأكيد إجراء الحساب | ${SITE_NAME_AR}`;
+      description =
+        'تفعيل البريد الإلكتروني أو إعادة تعيين كلمة المرور لحساب مِداد.';
+      canonicalPath = '/auth/action';
+      robots = 'noindex, nofollow';
+      break;
     case 'notFound':
       title = `الصفحة غير موجودة | ${SITE_NAME_AR}`;
       description = 'الرابط المطلوب غير موجود، يمكنك العودة مباشرة إلى المصحف الشريف أو الرئيسية.';

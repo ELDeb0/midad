@@ -126,6 +126,8 @@ export function parseRoute(pathname: string, search = ''): ParsedRoute {
         : undefined;
     return authTab ? {view: 'account', authTab} : {view: 'account'};
   }
+  if (cleanPath === '/forgot-password') return {view: 'forgotPassword'};
+  if (cleanPath === '/auth/action') return {view: 'authAction'};
 
   if (cleanPath === '/settings') {
     const rawSec = params.get('section') ?? '';
@@ -190,6 +192,17 @@ export function buildRoutePath(route: ParsedRoute): string {
         return `/account?tab=${route.authTab}`;
       }
       return '/account';
+    case 'forgotPassword':
+      return '/forgot-password';
+    case 'authAction':
+      if (
+        typeof window !== 'undefined' &&
+        window.location.pathname === '/auth/action' &&
+        window.location.search
+      ) {
+        return `/auth/action${window.location.search}`;
+      }
+      return '/auth/action';
     case 'settings':
       if (route.settingsSection && route.settingsSection !== 'all') {
         return `/settings?section=${route.settingsSection}`;
@@ -244,6 +257,10 @@ export function getViewTitleAr(view: AppView, settingsSection?: SettingsSectionI
       return 'كارت مشاركة آية';
     case 'account':
       return 'الحساب والمزامنة السحابية';
+    case 'forgotPassword':
+      return 'استعادة كلمة المرور';
+    case 'authAction':
+      return 'تأكيد إجراء الحساب';
     case 'settings':
       if (settingsSection === 'appearance') return 'الخطوط والمظهر';
       if (settingsSection === 'storage') return 'حالة الأوفلاين والنسخ الاحتياطي';

@@ -31,6 +31,10 @@ describe('midadRouter', () => {
     assert.deepEqual(parseRoute('/account'), {view: 'account'});
     assert.deepEqual(parseRoute('/account', '?tab=signup'), {view: 'account', authTab: 'signup'});
     assert.deepEqual(parseRoute('/account', '?tab=login'), {view: 'account', authTab: 'signin'});
+    assert.deepEqual(parseRoute('/forgot-password'), {view: 'forgotPassword'});
+    assert.deepEqual(parseRoute('/auth/action', '?mode=verifyEmail&oobCode=123'), {
+      view: 'authAction',
+    });
     assert.deepEqual(parseRoute('/settings', '?section=storage'), {
       view: 'settings',
       settingsSection: 'storage',
@@ -55,6 +59,8 @@ describe('midadRouter', () => {
     assert.equal(buildRoutePath({view: 'prayer'}), '/prayer');
     assert.equal(buildRoutePath({view: 'downloads'}), '/downloads');
     assert.equal(buildRoutePath({view: 'account'}), '/account');
+    assert.equal(buildRoutePath({view: 'forgotPassword'}), '/forgot-password');
+    assert.equal(buildRoutePath({view: 'authAction'}), '/auth/action');
     assert.equal(
       buildRoutePath({view: 'index', indexTab: 'bookmarks'}),
       '/index?tab=bookmarks'
@@ -80,6 +86,8 @@ describe('midadRouter', () => {
     assert.equal(getTopLevelNavDestination('share'), 'more');
     assert.equal(getTopLevelNavDestination('settings'), 'more');
     assert.equal(getTopLevelNavDestination('account'), 'more');
+    assert.equal(getTopLevelNavDestination('forgotPassword'), 'more');
+    assert.equal(getTopLevelNavDestination('authAction'), 'more');
   });
 
   it('returns clear Arabic titles for every route and settings section', () => {
@@ -88,6 +96,8 @@ describe('midadRouter', () => {
     assert.equal(getViewTitleAr('downloads'), 'مركز التحميلات والأوفلاين');
     assert.equal(getViewTitleAr('khatma'), 'الختمة المرنة');
     assert.equal(getViewTitleAr('account'), 'الحساب والمزامنة السحابية');
+    assert.equal(getViewTitleAr('forgotPassword'), 'استعادة كلمة المرور');
+    assert.equal(getViewTitleAr('authAction'), 'تأكيد إجراء الحساب');
     assert.equal(getViewTitleAr('settings', 'guide'), 'كيف أستخدم مِداد؟');
     assert.equal(getViewTitleAr('settings', 'appearance'), 'الخطوط والمظهر');
     assert.equal(getViewTitleAr('notFound'), 'الصفحة غير موجودة');

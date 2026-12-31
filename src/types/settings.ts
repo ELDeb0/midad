@@ -77,4 +77,6 @@ export type AppView =
   | 'share'
   | 'settings'
   | 'account'
+  | 'forgotPassword'
+  | 'authAction'
   | 'notFound';

@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   Lock,
   LogOut,
   MailCheck,
@@ -17,7 +18,6 @@ import {
 } from 'lucide-react';
 import {MidadLogo} from '../../components/brand/MidadBrand';
 import {SubPageHeader} from '../../components/layout/SubPageHeader';
-import {missingFirebaseConfigKeys} from '../../config/firebase';
 import {useAuth} from './context/AuthProvider';
 import {
   DeleteAccountModal,
@@ -40,6 +40,8 @@ interface AccountPageProps {
   useArabicIndic: boolean;
   initialTab?: AuthTab;
   onBack: () => void;
+  onOpenForgotPassword?: (prefillEmail?: string) => void;
+  onContinueReading?: () => void;
   onSettingsSynced?: () => void;
 }
 
@@ -70,12 +72,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   useArabicIndic,
   initialTab,
   onBack,
+  onOpenForgotPassword,
+  onContinueReading,
   onSettingsSynced,
 }) => {
   const {
     isConfigured,
     authReady,
     user,
+    isEmailVerified,
     profile,
     syncing,
     lastSyncedAt,
@@ -129,7 +134,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const [signInShowPwd, setSignInShowPwd] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
   const [signInError, setSignInError] = useState<string | null>(null);
-  const [signInErrorCode, setSignInErrorCode] = useState<string | null>(null);
 
   // Sign-Up state
   const [fullName, setFullName] = useState('');
@@ -141,20 +145,25 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const [gender, setGender] = useState<GenderOption | null>(null);
   const [consentPrivacy, setConsentPrivacy] = useState(false);
   const [signUpErrors, setSignUpErrors] = useState<Record<string, string>>({});
-  const [signUpErrorCode, setSignUpErrorCode] = useState<string | null>(null);
   const [emailExistsNotice, setEmailExistsNotice] = useState(false);
 
   // Reset state
   const [resetEmail, setResetEmail] = useState('');
   const [resetNotice, setResetNotice] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
-  const [resetErrorCode, setResetErrorCode] = useState<string | null>(null);
+
+  // Email verification state
+  const [checkingVerification, setCheckingVerification] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
+  const [verifyInlineStatus, setVerifyInlineStatus] = useState<{
+    tone: 'info' | 'warn';
+    text: string;
+  } | null>(null);
 
   // Authenticated profile state
   const [editingName, setEditingName] = useState(false);
   const [nextName, setNextName] = useState('');
   const [editNameError, setEditNameError] = useState<string | null>(null);
-  const [verifyBannerDismissed, setVerifyBannerDismissed] = useState(false);
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -205,19 +214,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     e.preventDefault();
     if (submitting || cooldownSec > 0) return;
     setSignInError(null);
-    setSignInErrorCode(null);
 
     if (!isConfigured) {
       setSignInError(
-        'خدمة الحسابات السحابية غير مفعّلة على هذه النسخة لأن متغيرات البيئة (VITE_FIREBASE_*) غير مضافة بعد في إعدادات الاستضافة. يمكنك الاستمرار في القراءة كزائر دون حساب.'
+        'خدمة الحسابات السحابية غير متاحة على هذه النسخة حالياً. يمكنك الاستمرار في القراءة كزائر دون حساب.'
       );
-      setSignInErrorCode('auth/firebase-not-configured');
       return;
     }
 
     const emailRes = validateEmail(signInEmail);
     if (!emailRes.valid) {
-      setSignInError(emailRes.errorAr);
+      setSignInError(emailRes.errorAr ?? 'يرجى إدخال بريد إلكتروني صحيح.');
       return;
     }
     if (!signInPassword) {
@@ -236,7 +243,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       if (!res.ok) {
         recordFailure(res.code === 'auth/too-many-requests');
         setSignInError(res.messageAr ?? 'تعذّر تسجيل الدخول.');
-        setSignInErrorCode(res.code ?? null);
         return;
       }
       failedAttemptsRef.current = 0;
@@ -245,7 +251,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       if (res.messageAr) showToast(res.messageAr);
     } catch {
       setSignInError('حدث تعذّر غير متوقع؛ يرجى المحاولة مرة أخرى.');
-      setSignInErrorCode('unknown');
     } finally {
       setSubmitting(false);
     }
@@ -255,13 +260,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     e.preventDefault();
     if (submitting || cooldownSec > 0) return;
     setEmailExistsNotice(false);
-    setSignUpErrorCode(null);
 
     if (!isConfigured) {
       setSignUpErrors({
-        form: 'خدمة الحسابات السحابية غير مفعّلة على هذه النسخة لأن متغيرات البيئة (VITE_FIREBASE_*) غير مضافة بعد في إعدادات الاستضافة. يمكنك الاستمرار في القراءة كزائر دون حساب.',
+        form: 'خدمة الحسابات السحابية غير متاحة على هذه النسخة حالياً. يمكنك الاستمرار في القراءة كزائر دون حساب.',
       });
-      setSignUpErrorCode('auth/firebase-not-configured');
       return;
     }
 
@@ -306,7 +309,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           setEmailExistsNotice(true);
         }
         setSignUpErrors({form: res.messageAr ?? 'تعذّر إنشاء الحساب حالياً.'});
-        setSignUpErrorCode(res.code ?? null);
         return;
       }
 
@@ -317,7 +319,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       if (res.messageAr) showToast(res.messageAr);
     } catch {
       setSignUpErrors({form: 'حدث تعذّر غير متوقع؛ يرجى المحاولة مرة أخرى.'});
-      setSignUpErrorCode('unknown');
     } finally {
       setSubmitting(false);
     }
@@ -327,20 +328,16 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     e.preventDefault();
     if (submitting || cooldownSec > 0) return;
     setResetError(null);
-    setResetErrorCode(null);
     setResetNotice(null);
 
     if (!isConfigured) {
-      setResetError(
-        'خدمة الحسابات السحابية غير مفعّلة على هذه النسخة لأن متغيرات البيئة (VITE_FIREBASE_*) غير مضافة بعد في إعدادات الاستضافة.'
-      );
-      setResetErrorCode('auth/firebase-not-configured');
+      setResetError('خدمة الحسابات السحابية غير متاحة على هذه النسخة حالياً.');
       return;
     }
 
     const emailRes = validateEmail(resetEmail);
     if (!emailRes.valid) {
-      setResetError(emailRes.errorAr);
+      setResetError(emailRes.errorAr ?? 'يرجى إدخال بريد إلكتروني صحيح.');
       return;
     }
 
@@ -349,13 +346,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       const res = await sendPasswordReset(emailRes.normalized);
       if (!res.ok) {
         setResetError(res.messageAr ?? 'تعذّر إرسال رابط الاستعادة.');
-        setResetErrorCode(res.code ?? null);
         return;
       }
       if (res.messageAr) setResetNotice(res.messageAr);
     } catch {
       setResetError('حدث تعذّر غير متوقع؛ يرجى المحاولة مرة أخرى.');
-      setResetErrorCode('unknown');
     } finally {
       setSubmitting(false);
     }
@@ -409,7 +404,44 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     }
   };
 
-  const isVerified = Boolean(user?.emailVerified);
+  const handleCheckVerification = async () => {
+    if (checkingVerification) return;
+    setVerifyInlineStatus(null);
+    setCheckingVerification(true);
+    try {
+      const res = await refreshVerificationStatus();
+      if (res.verified) {
+        showToast(res.messageAr);
+      } else {
+        setVerifyInlineStatus({tone: 'warn', text: res.messageAr});
+      }
+    } finally {
+      setCheckingVerification(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (resendingVerification || verificationCooldownSec > 0) return;
+    setVerifyInlineStatus(null);
+    setResendingVerification(true);
+    try {
+      const res = await resendVerificationEmail();
+      if (res.ok) {
+        const msg = res.messageAr ?? 'تم إرسال رابط التفعيل إلى بريدك الإلكتروني.';
+        setVerifyInlineStatus({tone: 'info', text: msg});
+        showToast(msg);
+      } else {
+        setVerifyInlineStatus({
+          tone: 'warn',
+          text: res.messageAr ?? 'تعذّر إرسال رابط التفعيل حالياً.',
+        });
+      }
+    } finally {
+      setResendingVerification(false);
+    }
+  };
+
+  const isVerified = isEmailVerified;
   const effectiveName = profile?.displayName || user?.displayName || 'قارئ مِداد';
   const effectiveEmail = profile?.email || user?.email || '';
   const effectiveGender = profile?.gender === 'female' ? 'أنثى' : 'ذكر';
@@ -439,31 +471,133 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Graceful guest-only notice when env vars aren't configured */}
+      {/* Graceful guest-only notice when cloud accounts are disabled */}
       {!isConfigured && (
         <div className="mt-4 mb-6 p-5 rounded-xl bg-sheet border border-[var(--midad-accent)]/40 flex items-start gap-3.5">
           <CloudOff size={19} strokeWidth={1.5} className="text-accent shrink-0 mt-0.5" />
           <div className="space-y-1.5 text-sm min-w-0">
             <p className="font-medium text-ink">وضع القراءة المحلي (بدون حساب) مفعّل</p>
             <p className="text-xs text-ink-secondary leading-[1.8]">
-              تعمل كل ميزات المصحف والتلاوة والتفسير والحفظ والفواصل محلياً على جهازك بالكامل.
-              لتفعيل تسجيل الدخول والمزامنة السحابية على هذه الاستضافة، أضف متغيرات{' '}
-              <span dir="ltr" className="bidi-ltr font-mono-tabular text-[11px] text-ink">
-                VITE_FIREBASE_*
-              </span>{' '}
-              في إعدادات البيئة ثم أعد النشر.
+              تعمل كل ميزات المصحف والتلاوة والتفسير والحفظ والفواصل محلياً على جهازك بالكامل دون
+              حاجة إلى تسجيل دخول.
             </p>
-            {missingFirebaseConfigKeys.length > 0 && (
-              <p dir="ltr" className="bidi-ltr font-mono-tabular text-[11px] text-ink-muted text-right break-all">
-                Missing: {missingFirebaseConfigKeys.join(', ')}
-              </p>
-            )}
           </div>
         </div>
       )}
 
-      {/* Authenticated Profile Sanctuary */}
-      {authReady && user ? (
+      {/* Email Verification Sanctuary Card (when signed in & unverified) */}
+      {authReady && user && !isVerified ? (
+        <motion.section
+          key="email-verification-view"
+          initial={{opacity: 0, y: 8}}
+          animate={{opacity: 1, y: 0}}
+          transition={{duration: 0.22}}
+          className="max-w-lg mx-auto pt-4 sm:pt-8"
+        >
+          <div className="bg-sheet border border-hairline rounded-2xl p-6 sm:p-8 space-y-6">
+            <div className="flex flex-col items-center text-center space-y-3.5">
+              <MidadLogo size={26} variant="lockup" />
+              <span className="w-12 h-12 rounded-xl bg-accent-soft/75 border border-[var(--midad-accent)]/35 flex items-center justify-center text-accent">
+                <MailCheck size={22} strokeWidth={1.5} />
+              </span>
+              <div className="space-y-2">
+                <h2 className="font-editorial text-2xl font-bold text-ink">
+                  تفعيل البريد الإلكتروني
+                </h2>
+                <p className="text-xs sm:text-sm text-ink-secondary leading-[1.9]">
+                  أرسلنا رابط التفعيل إلى بريدك الإلكتروني{' '}
+                  {effectiveEmail ? (
+                    <span
+                      dir="ltr"
+                      className="bidi-ltr font-mono-tabular text-ink font-medium inline-block"
+                    >
+                      {effectiveEmail}
+                    </span>
+                  ) : null}
+                  . افتح الرسالة واضغط على رابط التفعيل لإتمام تأكيد الحساب.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-canvas border border-hairline text-xs text-ink-secondary leading-[1.85]">
+              إذا لم تصلك الرسالة خلال دقيقتين، يُرجى مراجعة مجلد{' '}
+              <strong className="text-ink font-medium">البريد غير المرغوب فيه</strong>.
+            </div>
+
+            {verifyInlineStatus && (
+              <div
+                role={verifyInlineStatus.tone === 'warn' ? 'alert' : 'status'}
+                aria-live="polite"
+                className={`p-3.5 rounded-lg border text-xs leading-[1.8] ${
+                  verifyInlineStatus.tone === 'info'
+                    ? 'border-[var(--midad-accent)]/45 bg-accent-soft/45 text-ink'
+                    : 'border-amber-500/45 bg-amber-500/10 text-ink'
+                }`}
+              >
+                {verifyInlineStatus.text}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <button
+                type="button"
+                disabled={checkingVerification}
+                onClick={() => void handleCheckVerification()}
+                className="w-full min-h-[50px] px-4 rounded-lg bg-[var(--midad-accent)] text-[var(--midad-on-accent)] text-sm font-medium inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer"
+              >
+                {checkingVerification ? (
+                  <Loader2 size={16} strokeWidth={1.8} className="animate-spin" />
+                ) : (
+                  <ShieldCheck size={16} strokeWidth={1.6} />
+                )}
+                <span>
+                  {checkingVerification
+                    ? 'جارٍ التحقق من حالة البريد...'
+                    : 'تأكدت من تفعيل البريد'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={resendingVerification || verificationCooldownSec > 0}
+                onClick={() => void handleResendVerification()}
+                className="w-full min-h-[48px] px-4 rounded-lg border border-hairline-strong bg-canvas text-sm text-ink inline-flex items-center justify-center gap-2 hover:bg-[var(--midad-hover)] disabled:opacity-55 transition-colors cursor-pointer"
+              >
+                <RefreshCw
+                  size={15}
+                  strokeWidth={1.6}
+                  className={resendingVerification ? 'animate-spin' : ''}
+                />
+                <span>
+                  {resendingVerification
+                    ? 'جارٍ إعادة الإرسال...'
+                    : verificationCooldownSec > 0
+                      ? `إعادة إرسال رابط التفعيل بعد ${formatMushafNumber(verificationCooldownSec, useArabicIndic)} ثانية`
+                      : 'إعادة إرسال رابط التفعيل'}
+                </span>
+              </button>
+            </div>
+
+            <div className="pt-3 border-t border-hairline flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSignOutConfirm(false)}
+                className="min-h-[40px] px-2 text-ink-muted hover:text-ink transition-colors cursor-pointer"
+              >
+                تسجيل الخروج والعودة لتسجيل الدخول
+              </button>
+              <button
+                type="button"
+                onClick={onContinueReading ?? onBack}
+                className="min-h-[40px] px-2 text-accent hover:underline transition-colors cursor-pointer"
+              >
+                متابعة القراءة في المصحف
+              </button>
+            </div>
+          </div>
+        </motion.section>
+      ) : authReady && user ? (
         <motion.div
           key="signed-in-view"
           initial={{opacity: 0, y: 8}}
@@ -471,51 +605,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           transition={{duration: 0.24}}
           className="max-w-2xl mx-auto pt-4 space-y-6"
         >
-          {/* Optional dismissible email verification reminder */}
-          {!isVerified && !verifyBannerDismissed && (
-            <div
-              role="status"
-              className="p-4 rounded-xl bg-sheet border border-[var(--midad-accent)]/55 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
-              <div className="flex items-start gap-3 min-w-0">
-                <MailCheck size={18} strokeWidth={1.5} className="text-accent shrink-0 mt-0.5" />
-                <p className="text-xs text-ink-secondary leading-[1.75]">
-                  لم يتم تفعيل بريدك الإلكتروني بعد. افتح رسالة التفعيل لتأمين حسابك واستعادة
-                  كلمة المرور بسهولة.
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={verificationCooldownSec > 0}
-                  onClick={async () => {
-                    const res = await resendVerificationEmail();
-                    if (res.messageAr) showToast(res.messageAr);
-                  }}
-                  className="px-3.5 min-h-[40px] rounded-lg border border-[var(--midad-accent)] bg-accent-soft text-xs font-medium text-accent disabled:opacity-55 cursor-pointer whitespace-nowrap"
-                >
-                  {verificationCooldownSec > 0
-                    ? `إعادة الإرسال (${formatMushafNumber(verificationCooldownSec, useArabicIndic)})`
-                    : 'إعادة إرسال رابط التفعيل'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void refreshVerificationStatus()}
-                  className="px-3 min-h-[40px] rounded-lg border border-hairline-strong text-xs text-ink-secondary hover:text-ink cursor-pointer"
-                >
-                  تحديث
-                </button>
-                <button
-                  type="button"
-                  aria-label="إخفاء التذكير"
-                  onClick={() => setVerifyBannerDismissed(true)}
-                  className="px-2 min-h-[40px] text-xs text-ink-muted hover:text-ink cursor-pointer"
-                >
-                  لاحقاً
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Profile Identity Card */}
           <section className="p-6 rounded-2xl bg-sheet border border-hairline space-y-5">
@@ -714,9 +803,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       onClick={() => {
                         setTab(id);
                         setSignInError(null);
-                        setSignInErrorCode(null);
                         setSignUpErrors({});
-                        setSignUpErrorCode(null);
                         setEmailExistsNotice(false);
                       }}
                       className={`relative min-h-[48px] text-sm font-medium transition-colors cursor-pointer ${
@@ -827,6 +914,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        if (onOpenForgotPassword) {
+                          onOpenForgotPassword(signInEmail.trim());
+                          return;
+                        }
                         setResetEmail(signInEmail);
                         setResetNotice(null);
                         setResetError(null);
@@ -841,14 +932,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   {signInError && (
                     <div
                       role="alert"
-                      className="p-3 rounded-lg border border-red-500/35 bg-red-500/10 text-xs text-danger leading-relaxed space-y-1"
+                      className="p-3 rounded-lg border border-red-500/35 bg-red-500/10 text-xs text-danger leading-relaxed"
                     >
                       <p>{signInError}</p>
-                      {signInErrorCode && (
-                        <p dir="ltr" className="bidi-ltr font-mono-tabular text-[11px] text-ink-muted text-right">
-                          {signInErrorCode}
-                        </p>
-                      )}
                     </div>
                   )}
 
@@ -1117,11 +1203,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   {signUpErrors.form && (
                     <div role="alert" className="p-3.5 rounded-lg border border-red-500/35 bg-red-500/10 space-y-2 text-xs text-ink-secondary leading-relaxed">
                       <p className="text-danger">{signUpErrors.form}</p>
-                      {signUpErrorCode && (
-                        <p dir="ltr" className="bidi-ltr font-mono-tabular text-[11px] text-ink-muted text-right">
-                          {signUpErrorCode}
-                        </p>
-                      )}
                       {emailExistsNotice && (
                         <div className="flex flex-wrap gap-3">
                           <button
@@ -1137,6 +1218,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                           <button
                             type="button"
                             onClick={() => {
+                              if (onOpenForgotPassword) {
+                                onOpenForgotPassword(signUpEmail.trim().toLowerCase());
+                                return;
+                              }
                               setResetEmail(signUpEmail.trim().toLowerCase());
                               setTab('reset');
                             }}
@@ -1201,14 +1286,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   {resetError && (
                     <div
                       role="alert"
-                      className="p-3 rounded-lg border border-red-500/35 bg-red-500/10 text-xs text-danger leading-relaxed space-y-1"
+                      className="p-3 rounded-lg border border-red-500/35 bg-red-500/10 text-xs text-danger leading-relaxed"
                     >
                       <p>{resetError}</p>
-                      {resetErrorCode && (
-                        <p dir="ltr" className="bidi-ltr font-mono-tabular text-[11px] text-ink-muted text-right">
-                          {resetErrorCode}
-                        </p>
-                      )}
                     </div>
                   )}
 

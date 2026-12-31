@@ -109,14 +109,22 @@ export function getAuthErrorMessageAr(error: unknown): {
       return {
         code: rawCode,
         messageAr:
-          'تسجيل الدخول بالبريد الإلكتروني وكلمة المرور غير مفعّل بعد في إعدادات Firebase. يمكنك المتابعة كزائر حتى يتم تفعيله من لوحة التحكم.',
+          'تسجيل الدخول بالبريد الإلكتروني وكلمة المرور غير مفعّل بعد في إعدادات الخدمة. يمكنك المتابعة كزائر إلى أن يتم تفعيله.',
       };
     case 'auth/unauthorized-domain':
     case 'auth/app-not-authorized':
       return {
         code: rawCode,
         messageAr:
-          'نطاق هذه الصفحة غير مضاف بعد إلى قائمة النطاقات المصرّح بها في إعدادات Firebase Authentication.',
+          'نطاق هذه الصفحة غير مضاف بعد إلى قائمة النطاقات المصرّح بها في إعدادات المصادقة.',
+      };
+    case 'auth/unauthorized-continue-uri':
+    case 'auth/invalid-continue-uri':
+    case 'auth/missing-continue-uri':
+      return {
+        code: rawCode,
+        messageAr:
+          'تعذّر توجيه رابط التفعيل إلى هذا النطاق حالياً. يرجى المحاولة من الرابط الرسمي للتطبيق.',
       };
     case 'auth/api-key-not-valid':
     case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
@@ -124,7 +132,7 @@ export function getAuthErrorMessageAr(error: unknown): {
       return {
         code: rawCode,
         messageAr:
-          'إعدادات مفتاح الاتصال بالخدمة غير صالحة حالياً. يرجى مراجعة إعدادات Firebase Web App.',
+          'إعدادات مفتاح الاتصال بالخدمة غير صالحة حالياً. يرجى التحقق من تهيئة التطبيق.',
       };
     case 'auth/operation-not-supported-in-this-environment':
       return {
@@ -141,18 +149,24 @@ export function getAuthErrorMessageAr(error: unknown): {
       return {
         code: rawCode,
         messageAr:
-          'حدث خطأ داخلي مؤقت في خدمة المصادقة. يرجى المحاولة مرة أخرى بعد لحظات.',
+          'حدث تعذّر مؤقت في خدمة المصادقة. يرجى المحاولة مرة أخرى بعد لحظات.',
       };
     case 'auth/missing-password':
       return {
         code: rawCode,
         messageAr: 'يرجى إدخال كلمة المرور للمتابعة.',
       };
-    case 'auth/invalid-action-code':
     case 'auth/expired-action-code':
       return {
         code: rawCode,
-        messageAr: 'انتهت صلاحية الرابط أو تم استخدامه مسبقاً. اطلب رابطاً جديداً.',
+        messageAr:
+          'انتهت صلاحية هذا الرابط لأن مدته قد انقضت. يمكنك طلب رابط جديد والمتابعة بهدوء.',
+      };
+    case 'auth/invalid-action-code':
+      return {
+        code: rawCode,
+        messageAr:
+          'هذا الرابط غير صالح أو تم استخدامه مسبقاً. يرجى طلب رابط جديد.',
       };
     case 'permission-denied':
       return {

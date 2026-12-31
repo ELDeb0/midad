@@ -33,7 +33,6 @@ import {
 import {
   getFirebaseRuntime,
   isFirebaseConfigured,
-  missingFirebaseConfigKeys,
 } from '../../../config/firebase';
 import {
   clearLocalSyncedData,
@@ -50,12 +49,25 @@ import {
   validateEmail,
   type GenderOption,
 } from '../utils/accountValidation';
+import {getAuthActionCodeSettings} from '../utils/authActionHelpers';
 import {extractErrorInfo, getAuthErrorMessageAr} from '../utils/authErrorMessages';
 
 function logAuthDiagnostic(step: string, error: unknown): void {
   if (typeof console === 'undefined') return;
   const {code, name} = extractErrorInfo(error);
   console.error('[Midad Auth]', {step, code, name});
+}
+
+function getArabicAuthRuntime() {
+  const runtime = getFirebaseRuntime();
+  if (runtime) {
+    try {
+      runtime.auth.languageCode = 'ar';
+    } catch {
+      // Ignore read-only environments
+    }
+  }
+  return runtime;
 }
 
 export interface UserProfileData {
@@ -71,6 +83,12 @@ export interface AuthActionResult {
   messageAr?: string;
 }
 
+export interface VerificationRefreshResult {
+  verified: boolean;
+  offline?: boolean;
+  messageAr: string;
+}
+
 interface PendingMergeDecision {
   localSummary: LocalDataSummary;
   cloudCount: number;
@@ -80,12 +98,14 @@ interface AuthContextValue {
   isConfigured: boolean;
   authReady: boolean;
   user: User | null;
+  isEmailVerified: boolean;
   profile: UserProfileData | null;
   syncing: boolean;
   lastSyncedAt: number | null;
   syncMessageAr: string | null;
   pendingMergeDecision: PendingMergeDecision | null;
   verificationCooldownSec: number;
+  passwordResetCooldownSec: number;
   signUp: (input: {
     displayName: string;
     email: string;
@@ -101,7 +121,7 @@ interface AuthContextValue {
   signOutUser: (clearLocalData: boolean) => Promise<AuthActionResult>;
   sendPasswordReset: (email: string) => Promise<AuthActionResult>;
   resendVerificationEmail: () => Promise<AuthActionResult>;
-  refreshVerificationStatus: () => Promise<void>;
+  refreshVerificationStatus: () => Promise<VerificationRefreshResult>;
   updateUserDisplayName: (nextName: string) => Promise<AuthActionResult>;
   deleteUserAccount: (currentPassword: string) => Promise<AuthActionResult>;
   resolveMergeDecision: (mode: SyncMergeMode) => Promise<AuthActionResult>;
@@ -115,6 +135,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) => {
   const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
   const [user, setUser] = useState<User | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [profile, setProfile] = useState<UserProfileData | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
@@ -122,7 +143,9 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
   const [pendingMergeDecision, setPendingMergeDecision] =
     useState<PendingMergeDecision | null>(null);
   const [verificationCooldownSec, setVerificationCooldownSec] = useState(0);
+  const [passwordResetCooldownSec, setPasswordResetCooldownSec] = useState(0);
   const verifyCooldownTimerRef = useRef<number | null>(null);
+  const resetCooldownTimerRef = useRef<number | null>(null);
 
   const startVerificationCooldown = useCallback((seconds = 60) => {
     setVerificationCooldownSec(seconds);
@@ -143,8 +166,40 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     }, 1000);
   }, []);
 
+  const startPasswordResetCooldown = useCallback((seconds = 60) => {
+    setPasswordResetCooldownSec(seconds);
+    if (resetCooldownTimerRef.current) {
+      window.clearInterval(resetCooldownTimerRef.current);
+    }
+    resetCooldownTimerRef.current = window.setInterval(() => {
+      setPasswordResetCooldownSec((prev) => {
+        if (prev <= 1) {
+          if (resetCooldownTimerRef.current) {
+            window.clearInterval(resetCooldownTimerRef.current);
+            resetCooldownTimerRef.current = null;
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  }, []);
+
+  const sendVerificationWithActionUrl = useCallback(async (targetUser: User) => {
+    const actionCodeSettings = getAuthActionCodeSettings();
+    try {
+      await sendEmailVerification(targetUser, actionCodeSettings);
+    } catch (error) {
+      if (extractErrorInfo(error).code === 'auth/unauthorized-continue-uri') {
+        await sendEmailVerification(targetUser);
+        return;
+      }
+      throw error;
+    }
+  }, []);
+
   const loadProfile = useCallback(async (currentUser: User) => {
-    const runtime = getFirebaseRuntime();
+    const runtime = getArabicAuthRuntime();
     if (!runtime) return;
     try {
       const snap = await getDoc(doc(runtime.db, 'users', currentUser.uid));
@@ -184,7 +239,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
   }, []);
 
   useEffect(() => {
-    const runtime = getFirebaseRuntime();
+    const runtime = getArabicAuthRuntime();
     if (!runtime) {
       setAuthReady(true);
       return;
@@ -194,6 +249,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       runtime.auth,
       (nextUser) => {
         setUser(nextUser);
+        setIsEmailVerified(Boolean(nextUser?.emailVerified));
         setAuthReady(true);
         if (nextUser) {
           setLastSyncedAt(getLastSyncTimestamp(nextUser.uid));
@@ -215,11 +271,14 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       if (verifyCooldownTimerRef.current) {
         window.clearInterval(verifyCooldownTimerRef.current);
       }
+      if (resetCooldownTimerRef.current) {
+        window.clearInterval(resetCooldownTimerRef.current);
+      }
     };
   }, [loadProfile]);
 
   const applyPersistence = async (rememberDevice: boolean): Promise<void> => {
-    const runtime = getFirebaseRuntime();
+    const runtime = getArabicAuthRuntime();
     if (!runtime) return;
 
     const chain = rememberDevice
@@ -238,12 +297,12 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
 
   const signUp: AuthContextValue['signUp'] = useCallback(
     async ({displayName, email, password, gender, rememberDevice}) => {
-      const runtime = getFirebaseRuntime();
+      const runtime = getArabicAuthRuntime();
       if (!runtime) {
         return {
           ok: false,
-          code: 'auth/firebase-not-configured',
-          messageAr: `تعذّر إنشاء الحساب لأن إعدادات Firebase غير مضافة في متغيرات البيئة على هذه النسخة (${missingFirebaseConfigKeys.join('، ')}).`,
+          messageAr:
+            'خدمة الحسابات السحابية غير متاحة على هذه النسخة حالياً. يمكنك المتابعة في القراءة كزائر دون حساب.',
         };
       }
 
@@ -288,9 +347,10 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
           gender,
           schemaVersion: 1,
         });
+        setIsEmailVerified(Boolean(cred.user.emailVerified));
 
         try {
-          await sendEmailVerification(cred.user);
+          await sendVerificationWithActionUrl(cred.user);
           startVerificationCooldown(60);
         } catch (error) {
           logAuthDiagnostic('signUp.sendEmailVerification', error);
@@ -312,7 +372,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
           ok: true,
           messageAr: profileWriteOk
             ? 'تم إنشاء حسابك بنجاح، وأُرسل رابط تفعيل إلى بريدك الإلكتروني.'
-            : 'تم إنشاء حسابك وتسجيل الدخول بنجاح. ستُستكمل مزامنة ملفك السحابي تلقائياً عند توفر الاتصال والصلاحيات.',
+            : 'تم إنشاء حسابك وتسجيل الدخول بنجاح. ستُستكمل مزامنة ملفك السحابي تلقائياً عند توفر الاتصال.',
         };
       } catch (error) {
         logAuthDiagnostic('signUp', error);
@@ -320,17 +380,17 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         return {ok: false, code: mapped.code, messageAr: mapped.messageAr};
       }
     },
-    [startVerificationCooldown]
+    [sendVerificationWithActionUrl, startVerificationCooldown]
   );
 
   const signIn: AuthContextValue['signIn'] = useCallback(
     async ({email, password, rememberDevice}) => {
-      const runtime = getFirebaseRuntime();
+      const runtime = getArabicAuthRuntime();
       if (!runtime) {
         return {
           ok: false,
-          code: 'auth/firebase-not-configured',
-          messageAr: `تعذّر تسجيل الدخول لأن إعدادات Firebase غير مضافة في متغيرات البيئة على هذه النسخة (${missingFirebaseConfigKeys.join('، ')}).`,
+          messageAr:
+            'خدمة الحسابات السحابية غير متاحة على هذه النسخة حالياً. يمكنك المتابعة في القراءة كزائر دون حساب.',
         };
       }
 
@@ -344,6 +404,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
           emailRes.normalized,
           password
         );
+        setIsEmailVerified(Boolean(cred.user.emailVerified));
 
         // Auth succeeded — profile read & sync are strictly non-fatal
         try {
@@ -403,7 +464,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
 
   const signOutUser = useCallback(
     async (clearLocalData: boolean): Promise<AuthActionResult> => {
-      const runtime = getFirebaseRuntime();
+      const runtime = getArabicAuthRuntime();
       if (!runtime) return {ok: false};
       const uid = user?.uid;
       try {
@@ -412,6 +473,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         }
         await signOut(runtime.auth);
         setUser(null);
+        setIsEmailVerified(false);
         setProfile(null);
         setLastSyncedAt(null);
         setPendingMergeDecision(null);
@@ -429,44 +491,68 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     [user]
   );
 
-  const sendPasswordReset = useCallback(async (email: string): Promise<AuthActionResult> => {
-    const runtime = getFirebaseRuntime();
-    if (!runtime) {
-      return {
-        ok: false,
-        code: 'auth/firebase-not-configured',
-        messageAr: `خدمة الحسابات السحابية غير مهيأة على هذه النسخة (${missingFirebaseConfigKeys.join('، ')}).`,
-      };
-    }
-    const emailRes = validateEmail(email);
-    if (!emailRes.valid) return {ok: false, messageAr: emailRes.errorAr ?? ''};
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<AuthActionResult> => {
+      const runtime = getArabicAuthRuntime();
+      if (!runtime) {
+        return {
+          ok: false,
+          messageAr:
+            'خدمة الحسابات السحابية غير متاحة على هذه النسخة حالياً.',
+        };
+      }
+      const emailRes = validateEmail(email);
+      if (!emailRes.valid) return {ok: false, messageAr: emailRes.errorAr ?? ''};
 
-    try {
-      await sendPasswordResetEmail(runtime.auth, emailRes.normalized);
-    } catch (error) {
-      const mapped = getAuthErrorMessageAr(error);
-      // Only swallow user-not-found to prevent account enumeration; surface real config/network errors
-      if (
-        mapped.code === 'auth/operation-not-allowed' ||
-        mapped.code === 'auth/unauthorized-domain' ||
-        mapped.code === 'auth/api-key-not-valid' ||
-        mapped.code === 'auth/invalid-api-key' ||
-        mapped.code === 'auth/network-request-failed' ||
-        mapped.code === 'auth/too-many-requests'
-      ) {
+      if (passwordResetCooldownSec > 0) {
+        return {
+          ok: false,
+          messageAr: `يرجى الانتظار ${passwordResetCooldownSec} ثانية قبل طلب رابط جديد.`,
+        };
+      }
+
+      const actionCodeSettings = getAuthActionCodeSettings();
+      try {
+        try {
+          await sendPasswordResetEmail(
+            runtime.auth,
+            emailRes.normalized,
+            actionCodeSettings
+          );
+        } catch (err) {
+          if (extractErrorInfo(err).code === 'auth/unauthorized-continue-uri') {
+            await sendPasswordResetEmail(runtime.auth, emailRes.normalized);
+          } else {
+            throw err;
+          }
+        }
+        startPasswordResetCooldown(60);
+      } catch (error) {
+        const mapped = getAuthErrorMessageAr(error);
+        // Prevent account enumeration while surfacing real input/network/rate-limit issues
+        if (mapped.code === 'auth/user-not-found') {
+          startPasswordResetCooldown(60);
+          return {
+            ok: true,
+            messageAr:
+              'إن كان البريد مسجلاً لدينا، ستصلك رسالة إعادة التعيين خلال دقائق.',
+          };
+        }
         logAuthDiagnostic('sendPasswordReset', error);
         return {ok: false, code: mapped.code, messageAr: mapped.messageAr};
       }
-    }
-    return {
-      ok: true,
-      messageAr:
-        'إن كان البريد مسجلاً لدينا، ستصلك رسالة إعادة التعيين خلال دقائق.',
-    };
-  }, []);
+
+      return {
+        ok: true,
+        messageAr:
+          'أرسلنا رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.',
+      };
+    },
+    [passwordResetCooldownSec, startPasswordResetCooldown]
+  );
 
   const resendVerificationEmail = useCallback(async (): Promise<AuthActionResult> => {
-    const runtime = getFirebaseRuntime();
+    const runtime = getArabicAuthRuntime();
     if (!runtime || !runtime.auth.currentUser) {
       return {ok: false, messageAr: 'يرجى تسجيل الدخول أولاً.'};
     }
@@ -477,29 +563,53 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       };
     }
     try {
-      await sendEmailVerification(runtime.auth.currentUser);
+      await sendVerificationWithActionUrl(runtime.auth.currentUser);
       startVerificationCooldown(60);
       return {ok: true, messageAr: 'تم إرسال رابط التفعيل إلى بريدك الإلكتروني.'};
     } catch (error) {
+      logAuthDiagnostic('resendVerificationEmail', error);
       const mapped = getAuthErrorMessageAr(error);
       return {ok: false, code: mapped.code, messageAr: mapped.messageAr};
     }
-  }, [startVerificationCooldown, verificationCooldownSec]);
+  }, [sendVerificationWithActionUrl, startVerificationCooldown, verificationCooldownSec]);
 
-  const refreshVerificationStatus = useCallback(async () => {
-    const runtime = getFirebaseRuntime();
-    if (!runtime?.auth.currentUser) return;
+  const refreshVerificationStatus = useCallback(async (): Promise<VerificationRefreshResult> => {
+    const runtime = getArabicAuthRuntime();
+    if (!runtime?.auth.currentUser) {
+      setIsEmailVerified(false);
+      return {verified: false, messageAr: 'يرجى تسجيل الدخول أولاً.'};
+    }
     try {
       await runtime.auth.currentUser.reload();
+      const verified = Boolean(runtime.auth.currentUser.emailVerified);
       setUser(runtime.auth.currentUser);
-    } catch {
-      // Ignore offline refresh failure
+      setIsEmailVerified(verified);
+      return verified
+        ? {
+            verified: true,
+            messageAr: 'تم تأكيد تفعيل بريدك الإلكتروني بنجاح.',
+          }
+        : {
+            verified: false,
+            messageAr:
+              'لم يتم تأكيد التفعيل بعد. يرجى فتح الرسالة المرسلة إلى بريدك ثم الضغط على الرابط قبل إعادة المحاولة.',
+          };
+    } catch (error) {
+      logAuthDiagnostic('refreshVerificationStatus', error);
+      const verified = Boolean(runtime.auth.currentUser?.emailVerified);
+      setIsEmailVerified(verified);
+      return {
+        verified,
+        offline: true,
+        messageAr:
+          'تعذّر التحقق من حالة التفعيل حالياً. يرجى التأكد من الاتصال بالإنترنت والمحاولة مجدداً.',
+      };
     }
   }, []);
 
   const updateUserDisplayName = useCallback(
     async (nextName: string): Promise<AuthActionResult> => {
-      const runtime = getFirebaseRuntime();
+      const runtime = getArabicAuthRuntime();
       if (!runtime?.auth.currentUser) {
         return {ok: false, messageAr: 'يرجى تسجيل الدخول أولاً.'};
       }
@@ -534,7 +644,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
 
   const deleteUserAccount = useCallback(
     async (currentPassword: string): Promise<AuthActionResult> => {
-      const runtime = getFirebaseRuntime();
+      const runtime = getArabicAuthRuntime();
       if (!runtime?.auth.currentUser) {
         return {ok: false, messageAr: 'لا يوجد حساب نشط لحذفه.'};
       }
@@ -562,6 +672,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
 
         // 4. Clear sensitive local session metadata (leave reading data choice clean)
         setUser(null);
+        setIsEmailVerified(false);
         setProfile(null);
         setLastSyncedAt(null);
         setPendingMergeDecision(null);
@@ -591,12 +702,14 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         isConfigured: isFirebaseConfigured,
         authReady,
         user,
+        isEmailVerified,
         profile,
         syncing,
         lastSyncedAt,
         syncMessageAr,
         pendingMergeDecision,
         verificationCooldownSec,
+        passwordResetCooldownSec,
         signUp,
         signIn,
         signOutUser,

@@ -67,6 +67,16 @@ const AccountPage = lazy(() =>
     default: m.AccountPage,
   }))
 );
+const ForgotPasswordPage = lazy(() =>
+  import('./features/account/ForgotPasswordPage').then((m) => ({
+    default: m.ForgotPasswordPage,
+  }))
+);
+const AuthActionPage = lazy(() =>
+  import('./features/account/AuthActionPage').then((m) => ({
+    default: m.AuthActionPage,
+  }))
+);
 const AdhkarPage = lazy(() =>
   import('./features/adhkar/AdhkarPage').then((m) => ({
     default: m.AdhkarPage,
@@ -180,6 +190,7 @@ function MidadAppShell() {
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
   const [directReciterPickerOpen, setDirectReciterPickerOpen] = useState(false);
+  const [forgotPrefillEmail, setForgotPrefillEmail] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const desktopHeaderRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -456,7 +467,9 @@ function MidadAppShell() {
     activeView === 'notes' ||
     activeView === 'share' ||
     activeView === 'settings' ||
-    activeView === 'account';
+    activeView === 'account' ||
+    activeView === 'forgotPassword' ||
+    activeView === 'authAction';
 
   const isMobileStudySheetBlocking = activeView === 'reader' && inspectorOpen && isBelowLg;
   const hideBottomDockForModal = isFocusActive || audioSanctuaryOpen || isMobileStudySheetBlocking;
@@ -763,7 +776,41 @@ function MidadAppShell() {
                     useArabicIndic={settings.typography.useArabicIndicNumerals}
                     initialTab={authTab}
                     onBack={handleBackToMore}
+                    onOpenForgotPassword={(prefill) => {
+                      setForgotPrefillEmail(prefill ?? '');
+                      navigate({view: 'forgotPassword'});
+                    }}
+                    onContinueReading={() =>
+                      navigate({view: 'reader', page: lastRead.pageNumber || 1})
+                    }
                     onSettingsSynced={() => void hydrateSettings()}
+                  />
+                </Suspense>
+              )}
+
+              {activeView === 'forgotPassword' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <ForgotPasswordPage
+                    useArabicIndic={settings.typography.useArabicIndicNumerals}
+                    initialEmail={forgotPrefillEmail}
+                    onBackToSignIn={() =>
+                      navigate({view: 'account', authTab: 'signin'})
+                    }
+                  />
+                </Suspense>
+              )}
+
+              {activeView === 'authAction' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <AuthActionPage
+                    useArabicIndic={settings.typography.useArabicIndicNumerals}
+                    onContinueToApp={() => navigate({view: 'home'})}
+                    onGoToSignIn={() =>
+                      navigate({view: 'account', authTab: 'signin'})
+                    }
+                    onOpenForgotPassword={() =>
+                      navigate({view: 'forgotPassword'})
+                    }
                   />
                 </Suspense>
               )}

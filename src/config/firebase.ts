@@ -36,6 +36,17 @@ interface FirebaseEnvConfig {
   appCheckSiteKey: string;
 }
 
+const DEFAULT_WEB_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyA1uPl5TrTz_z2oEvplTm2L8fWDl6mioDY',
+  authDomain: 'intrepid-channel-q4flp.firebaseapp.com',
+  projectId: 'intrepid-channel-q4flp',
+  storageBucket: 'intrepid-channel-q4flp.firebasestorage.app',
+  messagingSenderId: '674134892202',
+  appId: '1:674134892202:web:66da59e16ec85b94a57ad3',
+  firestoreDatabaseId: 'ai-studio-midad-90029bbd-ae1f-4ff3-b090-c838055fba86',
+  recaptchaSiteKey: '',
+} as const;
+
 function cleanValue(val: unknown): string {
   return String(val ?? '')
     .trim()
@@ -43,10 +54,16 @@ function cleanValue(val: unknown): string {
     .trim();
 }
 
-function pickString(envVal: unknown, fallbackVal: unknown): string {
+function pickString(
+  envVal: unknown,
+  fallbackVal: unknown,
+  defaultVal = ''
+): string {
   const fromEnv = cleanValue(envVal);
   if (fromEnv) return fromEnv;
-  return cleanValue(fallbackVal);
+  const fromFallback = cleanValue(fallbackVal);
+  if (fromFallback) return fromFallback;
+  return cleanValue(defaultVal);
 }
 
 function readFirebaseConfig(): FirebaseEnvConfig {
@@ -58,17 +75,46 @@ function readFirebaseConfig(): FirebaseEnvConfig {
       : {};
 
   return {
-    apiKey: pickString(env.VITE_FIREBASE_API_KEY, fallback.apiKey),
-    authDomain: pickString(env.VITE_FIREBASE_AUTH_DOMAIN, fallback.authDomain),
-    projectId: pickString(env.VITE_FIREBASE_PROJECT_ID, fallback.projectId),
-    storageBucket: pickString(env.VITE_FIREBASE_STORAGE_BUCKET, fallback.storageBucket),
-    messagingSenderId: pickString(env.VITE_FIREBASE_MESSAGING_SENDER_ID, fallback.messagingSenderId),
-    appId: pickString(env.VITE_FIREBASE_APP_ID, fallback.appId),
+    apiKey: pickString(
+      env.VITE_FIREBASE_API_KEY,
+      fallback.apiKey,
+      DEFAULT_WEB_FIREBASE_CONFIG.apiKey
+    ),
+    authDomain: pickString(
+      env.VITE_FIREBASE_AUTH_DOMAIN,
+      fallback.authDomain,
+      DEFAULT_WEB_FIREBASE_CONFIG.authDomain
+    ),
+    projectId: pickString(
+      env.VITE_FIREBASE_PROJECT_ID,
+      fallback.projectId,
+      DEFAULT_WEB_FIREBASE_CONFIG.projectId
+    ),
+    storageBucket: pickString(
+      env.VITE_FIREBASE_STORAGE_BUCKET,
+      fallback.storageBucket,
+      DEFAULT_WEB_FIREBASE_CONFIG.storageBucket
+    ),
+    messagingSenderId: pickString(
+      env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+      fallback.messagingSenderId,
+      DEFAULT_WEB_FIREBASE_CONFIG.messagingSenderId
+    ),
+    appId: pickString(
+      env.VITE_FIREBASE_APP_ID,
+      fallback.appId,
+      DEFAULT_WEB_FIREBASE_CONFIG.appId
+    ),
     databaseId: pickString(
       env.VITE_FIREBASE_DATABASE_ID || env.VITE_FIREBASE_FIRESTORE_DATABASE_ID,
-      fallback.firestoreDatabaseId
+      fallback.firestoreDatabaseId,
+      DEFAULT_WEB_FIREBASE_CONFIG.firestoreDatabaseId
     ),
-    appCheckSiteKey: pickString(env.VITE_FIREBASE_APPCHECK_SITE_KEY, fallback.recaptchaSiteKey),
+    appCheckSiteKey: pickString(
+      env.VITE_FIREBASE_APPCHECK_SITE_KEY,
+      fallback.recaptchaSiteKey,
+      DEFAULT_WEB_FIREBASE_CONFIG.recaptchaSiteKey
+    ),
   };
 }
 

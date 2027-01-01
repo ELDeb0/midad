@@ -128,7 +128,14 @@ export function loadVoiceHifzPrefs(): VoiceHifzPreferences {
           : true,
       surahNumber: Math.max(1, Math.min(114, Number(parsed.surahNumber) || 112)),
       fromAyah: Math.max(1, Number(parsed.fromAyah) || 1),
-      toAyah: Math.max(1, Number(parsed.toAyah) || 4),
+      toAyah: Math.max(
+        1,
+        Number(parsed.toAyah) ||
+          quranRepository.getSurahMeta(
+            Math.max(1, Math.min(114, Number(parsed.surahNumber) || 112))
+          )?.ayahCount ||
+          4
+      ),
       pageNumber: Math.max(1, Math.min(604, Number(parsed.pageNumber) || 604)),
       lastTab:
         parsed.lastTab === 'reveal' || parsed.lastTab === 'mutashabihat'
@@ -308,7 +315,7 @@ export async function loadHifzRangeAyahs(input: {
     }
   }
 
-  const collected: AyahRecord[] = [];
+  const collectedMap = new Map<string, AyahRecord>();
   for (const pg of Array.from(pageSet).sort((x, y) => x - y)) {
     const res = await quranRepository.getPage(pg, DEFAULT_EDITION_ID, {
       allowNetwork: true,
@@ -320,12 +327,12 @@ export async function loadHifzRangeAyahs(input: {
         ay.ayahNumber >= from &&
         ay.ayahNumber <= to
       ) {
-        collected.push(ay);
+        collectedMap.set(ay.ayahKey, ay);
       }
     }
   }
 
-  collected.sort((a, b) => a.ayahNumber - b.ayahNumber);
+  const collected = Array.from(collectedMap.values()).sort((a, b) => a.ayahNumber - b.ayahNumber);
   return {
     ayahs: collected,
     pageNumber: collected[0]?.pageNumber ?? meta?.pages?.[0] ?? 1,
@@ -342,7 +349,7 @@ export async function loadHifzPagesRange(
 ): Promise<{ayahs: AyahRecord[]; pageLastAyahKeys: Set<string>; fromPage: number; toPage: number}> {
   const safeFrom = Math.max(1, Math.min(604, Math.round(fromPage)));
   const safeTo = Math.max(safeFrom, Math.min(604, Math.round(toPage)));
-  const collected: AyahRecord[] = [];
+  const collectedMap = new Map<string, AyahRecord>();
   const pageLastAyahKeys = new Set<string>();
 
   for (let pg = safeFrom; pg <= safeTo; pg += 1) {
@@ -351,11 +358,14 @@ export async function loadHifzPagesRange(
       requireCompletePage: true,
     });
     if (res.ayahs.length > 0) {
-      for (const ay of res.ayahs) collected.push(ay);
+      for (const ay of res.ayahs) collectedMap.set(ay.ayahKey, ay);
       pageLastAyahKeys.add(res.ayahs[res.ayahs.length - 1].ayahKey);
     }
   }
 
+  const collected = Array.from(collectedMap.values()).sort(
+    (a, b) => a.globalAyahNumber - b.globalAyahNumber
+  );
   return {
     ayahs: collected,
     pageLastAyahKeys,

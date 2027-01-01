@@ -320,32 +320,35 @@ html[data-senior="true"] select {
   display: none;
 }
 
-/* Refined thin slider styling for font scaling */
+/* Refined thin slider styling for font scaling & Quick Jump scrubber */
 input[type="range"].midad-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 2px;
+  height: 3px;
   background: var(--midad-hairline-strong);
   border-radius: 9999px;
+  touch-action: none;
 }
 
 input[type="range"].midad-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
   border-radius: 9999px;
   background: var(--midad-accent);
   border: 2px solid var(--midad-sheet);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
 
 input[type="range"].midad-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
   border-radius: 9999px;
   background: var(--midad-accent);
   border: 2px solid var(--midad-sheet);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
 

@@ -839,9 +839,9 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
               const prevSurah =
                 groupIdx > 0 ? ayahGroups[groupIdx - 1].ayah.surahNumber : ayah.surahNumber;
               const startsNewSurah = groupIdx > 0 && ayah.surahNumber !== prevSurah;
-              const newSurahMeta = startsNewSurah
-                ? quranRepository.getSurahMeta(ayah.surahNumber)
-                : null;
+              const ayahSurahMeta = quranRepository.getSurahMeta(ayah.surahNumber);
+              const showBasmala =
+                ayah.ayahNumber === 1 && Boolean(ayahSurahMeta?.bismillahPre);
 
               return (
                 <React.Fragment key={ayah.ayahKey}>
@@ -852,9 +852,17 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
                     >
                       <span className="h-px flex-1 bg-hairline-strong/75" aria-hidden="true" />
                       <span className="px-3 py-1 rounded-full border border-[var(--midad-accent)]/35 bg-accent-soft/50">
-                        {newSurahMeta ? `سورة ${newSurahMeta.nameAr}` : ''}
+                        {ayahSurahMeta ? `سورة ${ayahSurahMeta.nameAr}` : ''}
                       </span>
                       <span className="h-px flex-1 bg-hairline-strong/75" aria-hidden="true" />
+                    </div>
+                  )}
+                  {showBasmala && (
+                    <div
+                      aria-label="البسملة"
+                      className="mb-3 mt-1 text-center font-quran text-[20px] sm:text-[23px] leading-[1.9] text-ink-secondary/90"
+                    >
+                      بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ
                     </div>
                   )}
                   {slots.map((slot) => {

@@ -15,6 +15,7 @@ interface SourcesPrivacyPanelProps {
 
 const TOTAL_EXPECTED_SURAHS = 114;
 const TOTAL_EXPECTED_AYAHS = 6236;
+const TOTAL_EXPECTED_PAGES = 604;
 
 export const SourcesPrivacyPanel: React.FC<SourcesPrivacyPanelProps> = ({
   editions,
@@ -26,6 +27,7 @@ export const SourcesPrivacyPanel: React.FC<SourcesPrivacyPanelProps> = ({
   const [catalogCheck, setCatalogCheck] = useState<{
     surahs: number;
     ayahs: number;
+    pages: number;
     ok: boolean;
   } | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -38,6 +40,7 @@ export const SourcesPrivacyPanel: React.FC<SourcesPrivacyPanelProps> = ({
     setCatalogCheck({
       surahs: SURAH_CATALOG.length,
       ayahs: totalAyahsCatalog,
+      pages: TOTAL_EXPECTED_PAGES,
       ok:
         SURAH_CATALOG.length === TOTAL_EXPECTED_SURAHS &&
         totalAyahsCatalog === TOTAL_EXPECTED_AYAHS,
@@ -87,7 +90,8 @@ export const SourcesPrivacyPanel: React.FC<SourcesPrivacyPanelProps> = ({
               <span>
                 فحص البنية المرجعية:{' '}
                 {formatMushafNumber(catalogCheck.surahs, useArabicIndic)} سورة ·{' '}
-                {formatMushafNumber(catalogCheck.ayahs, useArabicIndic)} آية{' '}
+                {formatMushafNumber(catalogCheck.ayahs, useArabicIndic)} آية ·{' '}
+                {formatMushafNumber(catalogCheck.pages, useArabicIndic)} صفحة{' '}
                 {catalogCheck.ok ? '(مطابقة تماماً للمصحف المدني)' : '(تحتاج مراجعة)'}
               </span>
             </p>
@@ -101,6 +105,26 @@ export const SourcesPrivacyPanel: React.FC<SourcesPrivacyPanelProps> = ({
                     ? `رُصد اختلاف في ${integrity.mismatchedKeys.length} آية — يُنصح بإعادة تحميل الصفحة.`
                     : 'لا توجد آيات محلية إضافية للتحقق منها بعد.'}
               </p>
+              {integrity.pagesCount !== undefined && integrity.expectedPagesCount !== undefined && (
+                <p className="text-ink-muted">
+                  التخزين المحلي الحالي:{' '}
+                  {formatMushafNumber(integrity.surahsCount ?? 0, useArabicIndic)} سورة ·{' '}
+                  {formatMushafNumber(integrity.pagesCount, useArabicIndic)} من{' '}
+                  {formatMushafNumber(integrity.expectedPagesCount, useArabicIndic)} صفحة ·{' '}
+                  {formatMushafNumber(integrity.totalAyahsChecked, useArabicIndic)} من{' '}
+                  {formatMushafNumber(integrity.expectedTotalAyahs ?? TOTAL_EXPECTED_AYAHS, useArabicIndic)} آية.
+                </p>
+              )}
+              {integrity.incompleteSurahs && integrity.incompleteSurahs.length > 0 && (
+                <p className="text-accent">
+                  سور مخزّنة جزئياً (سيُستكمل تحميلها تلقائياً عند فتحها متصلاً):{' '}
+                  {integrity.incompleteSurahs
+                    .slice(0, 6)
+                    .map((s) => `${s.surah} (${s.cached}/${s.expected})`)
+                    .join('، ')}
+                  {integrity.incompleteSurahs.length > 6 ? '...' : ''}
+                </p>
+              )}
               {integrity.digestSha256 && (
                 <p className="text-[11px] text-ink-muted space-y-0.5">
                   <span className="block">البصمة الرقمية المرجعية:</span>

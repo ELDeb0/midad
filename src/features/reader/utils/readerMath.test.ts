@@ -18,17 +18,36 @@ test('getSpreadPages returns authentic RTL odd-right / even-left pairs', () => {
 test('parseQuickJumpQuery resolves page, Arabic digits, Surah:Ayah, Juz, Hizb, Rub, and surah name', () => {
   assert.equal(parseQuickJumpQuery('142')?.pageNumber, 142);
   assert.equal(parseQuickJumpQuery('١٤٢')?.pageNumber, 142);
+  assert.equal(parseQuickJumpQuery('٢٩٣')?.pageNumber, 293);
+  assert.equal(parseQuickJumpQuery('ص 50')?.pageNumber, 50);
+  assert.equal(parseQuickJumpQuery('صفحة ٥٠')?.pageNumber, 50);
 
   const kursi = parseQuickJumpQuery('2:255');
   assert.equal(kursi?.pageNumber, 42);
   assert.equal(kursi?.ayahKey, '2:255');
 
+  const kursiAr = parseQuickJumpQuery('٢:٢٥٥');
+  assert.equal(kursiAr?.pageNumber, 42);
+  assert.equal(kursiAr?.ayahKey, '2:255');
+
+  const reversed = parseQuickJumpQuery('255 2');
+  assert.equal(reversed?.pageNumber, 42);
+  assert.equal(reversed?.ayahKey, '2:255');
+
+  const kahf10 = parseQuickJumpQuery('الكهف 10');
+  assert.equal(kahf10?.pageNumber, 294);
+  assert.equal(kahf10?.ayahKey, '18:10');
+
   assert.equal(parseQuickJumpQuery('جزء 3')?.pageNumber, 42);
+  assert.equal(parseQuickJumpQuery('جزء 30')?.pageNumber, 582);
   assert.equal(parseQuickJumpQuery('juz 1')?.pageNumber, 1);
-  assert.ok((parseQuickJumpQuery('حزب 5')?.pageNumber ?? 0) > 1);
-  assert.ok((parseQuickJumpQuery('ربع 17')?.pageNumber ?? 0) > 1);
+  assert.equal(parseQuickJumpQuery('حزب 5')?.pageNumber, 42);
+  assert.equal(parseQuickJumpQuery('حزب 60')?.pageNumber, 591);
+  assert.equal(parseQuickJumpQuery('ربع 17')?.pageNumber, 42);
   assert.equal(parseQuickJumpQuery('الكهف')?.pageNumber, 293);
   assert.equal(parseQuickJumpQuery('999'), null);
+  assert.equal(parseQuickJumpQuery('جزء 31'), null);
+  assert.equal(parseQuickJumpQuery('حزب 61'), null);
 });
 
 test('formatScrubberPreview renders crisp Arabic navigation metadata', () => {

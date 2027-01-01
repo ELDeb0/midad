@@ -184,3 +184,43 @@ export function getFirstAyahKeyOnPage(pageNumber: number): string {
   const pair = getSurahAyahFromGlobal(PAGE_START_GLOBALS[clamped - 1])!;
   return `${pair.surah}:${pair.ayah}`;
 }
+
+/** Returns the exact official Hafs ayah count on a given Madani page (1..604). */
+export function getExpectedAyahCountForPage(pageNumber: number): number {
+  const clamped = Math.min(TOTAL_MUSHAF_PAGES, Math.max(1, Math.round(pageNumber)));
+  const start = PAGE_START_GLOBALS[clamped - 1];
+  const nextStart =
+    clamped < TOTAL_MUSHAF_PAGES ? PAGE_START_GLOBALS[clamped] : TOTAL_QURAN_AYAHS + 1;
+  return Math.max(1, nextStart - start);
+}
+
+/** Returns the exact starting Madani page (1..604) for any Juz (1..30). */
+export function getExactPageForJuz(juz: number): number {
+  const clamped = Math.min(30, Math.max(1, Math.round(juz)));
+  return binarySearchFloorIndex(PAGE_START_GLOBALS, JUZ_START_GLOBALS[clamped - 1]);
+}
+
+/** Returns the exact starting Madani page (1..604) for any Hizb (1..60). */
+export function getExactPageForHizb(hizb: number): number {
+  const clamped = Math.min(60, Math.max(1, Math.round(hizb)));
+  return binarySearchFloorIndex(PAGE_START_GLOBALS, HIZB_START_GLOBALS[clamped - 1]);
+}
+
+/** Returns the Madani page (1..604) for any Rub' el Hizb (1..240). Exact at every Hizb start. */
+export function getExactPageForRub(rub: number): number {
+  const clamped = Math.min(240, Math.max(1, Math.round(rub)));
+  const hizb = Math.ceil(clamped / 4);
+  const rubInHizb = ((clamped - 1) % 4) + 1;
+  const hizbStart = HIZB_START_GLOBALS[hizb - 1];
+  if (rubInHizb === 1) {
+    return binarySearchFloorIndex(PAGE_START_GLOBALS, hizbStart);
+  }
+  const nextHizbStart = hizb < 60 ? HIZB_START_GLOBALS[hizb] : TOTAL_QURAN_AYAHS + 1;
+  const span = Math.max(1, nextHizbStart - hizbStart);
+  const estGlobal = Math.min(
+    TOTAL_QURAN_AYAHS,
+    hizbStart + Math.floor(((rubInHizb - 1) / 4) * span)
+  );
+  return binarySearchFloorIndex(PAGE_START_GLOBALS, estGlobal);
+}
+

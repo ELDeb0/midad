@@ -231,13 +231,32 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
     assert.equal(wordsMatch('بِسْمِ\u200B\u08D6', 'بسم'), true);
   });
 
-  it('reveals 6/17 words for Surah An-Nas 114:1-5 screenshot regression (cursor -> إِلَٰهِ)', () => {
+  it('matches complete Surah An-Nas 114:1-6 (20/20 words including Ayah 6)', () => {
+    const anNasFull = buildDisplayWordTokens(
+      'قُلْ أَعُوذُ بِرَبِّ ٱلنَّاسِ مَلِكِ ٱلنَّاسِ إِلَـٰهِ ٱلنَّاسِ مِن شَرِّ ٱلْوَسْوَاسِ ٱلْخَنَّاسِ ٱلَّذِى يُوَسْوِسُ فِى صُدُورِ ٱلنَّاسِ مِنَ ٱلْجِنَّةِ وَٱلنَّاسِ'
+    );
+    assert.equal(anNasFull.length, 20);
+    assert.equal(anNasFull[17].raw, 'مِنَ'.normalize('NFC'));
+    assert.equal(anNasFull[18].raw, 'ٱلْجِنَّةِ'.normalize('NFC'));
+    assert.equal(anNasFull[19].raw, 'وَٱلنَّاسِ'.normalize('NFC'));
+
+    const spoken20 = tokenizeQuranText(
+      'قل اعوذ برب الناس ملك الناس اله الناس من شر الوسواس الخناس الذي يوسوس في صدور الناس من الجنة والناس'
+    );
+    const r20 = matchProgressiveWords(anNasFull, 0, spoken20);
+    assert.equal(r20.newlyMatchedIndices.length, 20);
+    assert.deepEqual(r20.skippedIndices, []);
+    assert.equal(r20.nextCursor, 20);
+    assert.equal(r20.completed, true);
+  });
+
+  it('reveals 6/20 words for Surah An-Nas prefix regression (cursor -> إِلَٰهِ)', () => {
     const anNas1to5 = buildDisplayWordTokens(
       'قُلْ أَعُوذُ بِرَبِّ ٱلنَّاسِ مَلِكِ ٱلنَّاسِ إِلَـٰهِ ٱلنَّاسِ مِن شَرِّ ٱلْوَسْوَاسِ ٱلْخَنَّاسِ ٱلَّذِى يُوَسْوِسُ فِى صُدُورِ ٱلنَّاسِ'
     );
     assert.equal(anNas1to5.length, 17);
 
-    // 1) Exact screenshot regression: 6/17 revealed, cursor at index 6 (إِلَـٰهِ)
+    // 1) Exact partial-prefix regression: 6/17 revealed, cursor at index 6 (إِلَـٰهِ)
     const spoken6 = tokenizeQuranText('قل اعوذ برب الناس ملك الناس');
     const r6 = matchProgressiveWords(anNas1to5, 0, spoken6);
     assert.deepEqual(r6.newlyMatchedIndices, [0, 1, 2, 3, 4, 5]);
@@ -245,7 +264,7 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
     assert.equal(r6.nextCursor, 6);
     assert.equal(anNas1to5[r6.nextCursor].raw, 'إِلَـٰهِ');
 
-    // 2) Full Surah 114:1-5 -> 17/17 completed
+    // 2) Full 1-5 prefix -> 17/17 completed
     const spoken17 = tokenizeQuranText(
       'قل اعوذ برب الناس ملك الناس اله الناس من شر الوسواس الخناس الذي يوسوس في صدور الناس'
     );

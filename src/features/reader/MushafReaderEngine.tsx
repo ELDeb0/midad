@@ -10,6 +10,7 @@ import {
   tafsirRepository,
 } from '../../services';
 import {getPageMeta, getPagesForSurah} from '../../data/pageMeta';
+import {getFirstAyahKeyOnPage} from '../../data/madaniPageMap';
 import {SurahOnlyFallbackSheet} from '../audio';
 import {backButtonBridge, wakeLockBridge} from '../../platform/nativeBridge';
 import type {StudySheetTab} from '../../store/useMidadStore';
@@ -28,6 +29,7 @@ import {clampMushafPage} from '../../utils';
 import {
   formatScrubberPreview,
   getSpreadPages,
+  type QuickJumpTarget,
 } from './utils/readerMath';
 import {formatReturnToPlaybackLabel} from './utils/playbackSyncMath';
 import {usePlaybackSync} from './hooks/usePlaybackSync';
@@ -42,7 +44,7 @@ import {
 import {FluidReflowView} from './components/FluidReflowView';
 import {QuickJumpDrawer} from './components/QuickJumpDrawer';
 import {TajweedLegendSheet} from './components/TajweedLegendSheet';
-import {popOverlayHistoryIfActive, pushOverlayHistory} from '../../router/midadRouter';
+import {navigateToRoute, popOverlayHistoryIfActive, pushOverlayHistory} from '../../router/midadRouter';
 import {
   FloatingAyahDock,
   ShareCardModal,
@@ -216,6 +218,17 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
   const pendingManualPageRef = useRef<number | null>(null);
   const lastAudioSavedKeyRef = useRef<string | null>(null);
   const isDraggingPageRef = useRef(false);
+  const [localPulseAyahKey, setLocalPulseAyahKey] = useState<string | null>(null);
+  const localPulseTimerRef = useRef<number | null>(null);
+  const effectivePulseKey = localPulseAyahKey ?? resumePulseAyahKey;
+
+  useEffect(() => {
+    return () => {
+      if (localPulseTimerRef.current !== null) {
+        window.clearTimeout(localPulseTimerRef.current);
+      }
+    };
+  }, []);
 
   // Flush debounced lastRead persistence immediately on Reader unmount
   useEffect(() => {
@@ -585,22 +598,83 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
     });
   }, [isActivePlayback, isFollowingPlayback, autoTurnPage, playback, readingMode, onRecordLastRead]);
 
-  // Smooth scroll to resumed ayah in Fluid Mode and clear calm 900ms highlight wash
+  // Smooth scroll to resumed or jumped ayah in BOTH Fluid and Page modes and clear 900ms brass highlight
   useEffect(() => {
-    if (!resumePulseAyahKey) return;
-    if (readingMode === 'verse' && !loadingPage) {
+    if (!effectivePulseKey) return;
+    if (!loadingPage) {
       requestAnimationFrame(() => {
-        const el = document.querySelector<HTMLElement>(`[data-ayah-key="${resumePulseAyahKey}"]`);
+        const el = document.querySelector<HTMLElement>(`[data-ayah-key="${effectivePulseKey}"]`);
         if (el) {
           el.scrollIntoView({behavior: 'smooth', block: 'center'});
         }
       });
     }
     const timer = window.setTimeout(() => {
-      onClearResumePulse?.();
+      if (localPulseAyahKey) setLocalPulseAyahKey(null);
+      else onClearResumePulse?.();
     }, 1050);
     return () => window.clearTimeout(timer);
-  }, [resumePulseAyahKey, resumePulseNonce, readingMode, loadingPage, onClearResumePulse]);
+  }, [effectivePulseKey, localPulseAyahKey, resumePulseNonce, readingMode, loadingPage, onClearResumePulse]);
+
+  // Canonical Quick Navigation Controller — single path for ALL quick-jump entry points
+  const jumpToTarget = useCallback(
+    (target: QuickJumpTarget) => {
+      const clampedPage = clampMushafPage(target.pageNumber);
+      const navPage = effectiveSpread ? getSpreadPages(clampedPage).rightOddPage : clampedPage;
+      const resolvedKey = target.ayahKey ?? getFirstAyahKeyOnPage(clampedPage);
+      const [sStr, aStr] = resolvedKey.split(':');
+      const sNum = Number(sStr) || 1;
+      const aNum = Number(aStr) || 1;
+
+      // 1. Close sheet state cleanly WITHOUT calling history.back() (avoids racing with pushState!)
+      setQuickJumpOpen(false);
+
+      // 2. Abort any active drag/flip animation immediately
+      turnDeckRef.current?.cancelActiveTurn();
+
+      // 3. Disengage playback auto-follow so audio never snaps the user back
+      notifyManualPageChange(navPage);
+
+      // 4. Persist lastRead immediately (works even when the target page is uncached offline!)
+      pendingManualPageRef.current = null;
+      onRecordLastRead?.({
+        surahNumber: sNum,
+        ayahNumber: aNum,
+        pageNumber: clampedPage,
+        mode: readingMode === 'verse' ? 'fluid' : 'page',
+        immediate: true,
+      });
+
+      // 5. Trigger calm 900ms brass pulse highlight on the destination ayah
+      if (localPulseTimerRef.current !== null) {
+        window.clearTimeout(localPulseTimerRef.current);
+      }
+      setLocalPulseAyahKey(target.ayahKey ? resolvedKey : null);
+      if (target.ayahKey) {
+        localPulseTimerRef.current = window.setTimeout(() => {
+          setLocalPulseAyahKey(null);
+          localPulseTimerRef.current = null;
+        }, 1050);
+      }
+
+      // 6. Update URL + store cleanly (preserveSelection: false clears stale pill, never opens Study Sheet unexpectedly)
+      // If we're currently sitting on a quickJump overlay history entry, replace that entry instead of stacking dead history!
+      const state = typeof window !== 'undefined' ? (window.history.state as {midadOverlay?: string} | null) : null;
+      const shouldReplace = state?.midadOverlay === 'quickJump';
+      onNavigatePage(clampedPage, null, {
+        replace: shouldReplace,
+        preserveSelection: false,
+        skipLastRead: true,
+      });
+      if (target.ayahKey) {
+        navigateToRoute(
+          {view: 'reader', surah: sNum, ayah: aNum, page: clampedPage},
+          true
+        );
+      }
+    },
+    [effectiveSpread, notifyManualPageChange, onRecordLastRead, readingMode, onNavigatePage]
+  );
 
   const handleAyahTap = useCallback(
     (key: string, rect?: AnchorRect) => {
@@ -955,7 +1029,7 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
                 activeTafsirId={activeTafsirId}
                 selectedAyahKey={selectedAyahKey}
                 selectedKeys={rangeKeys}
-                resumePulseAyahKey={resumePulseAyahKey}
+                resumePulseAyahKey={effectivePulseKey}
                 activeRecitingAyahKey={activeRecitingAyahKey}
                 maskMode={maskMode}
                 maskStyle={maskStyle}
@@ -995,7 +1069,7 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
                     tajweedMode={tajweedMode}
                     selectedAyahKey={selectedAyahKey}
                     selectedKeys={rangeKeys}
-                    resumePulseAyahKey={resumePulseAyahKey}
+                    resumePulseAyahKey={effectivePulseKey}
                     activeRecitingAyahKey={activeRecitingAyahKey}
                     spreadSide="right"
                     maskMode={maskMode}
@@ -1017,7 +1091,7 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
                     tajweedMode={tajweedMode}
                     selectedAyahKey={selectedAyahKey}
                     selectedKeys={rangeKeys}
-                    resumePulseAyahKey={resumePulseAyahKey}
+                    resumePulseAyahKey={effectivePulseKey}
                     activeRecitingAyahKey={activeRecitingAyahKey}
                     spreadSide="left"
                     maskMode={maskMode}
@@ -1041,7 +1115,7 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
                   tajweedMode={tajweedMode}
                   selectedAyahKey={selectedAyahKey}
                   selectedKeys={rangeKeys}
-                  resumePulseAyahKey={resumePulseAyahKey}
+                  resumePulseAyahKey={effectivePulseKey}
                   activeRecitingAyahKey={activeRecitingAyahKey}
                   spreadSide="single"
                   maskMode={maskMode}
@@ -1199,7 +1273,7 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
 
         <button
           type="button"
-          onClick={() => setQuickJumpOpen(true)}
+          onClick={() => openOverlay('quickJump', setQuickJumpOpen)}
           className="hidden sm:inline-flex items-center gap-2 px-3 min-h-[40px] text-xs text-ink-muted hover:text-ink transition-colors cursor-pointer"
         >
           <SlidersHorizontal size={13} strokeWidth={1.4} />
@@ -1319,11 +1393,7 @@ export const MushafReaderEngine: React.FC<MushafReaderEngineProps> = ({
         open={quickJumpOpen}
         currentPage={pageNumber}
         useArabicIndic={typography.useArabicIndicNumerals}
-        onJump={(pg, key) => {
-          if (!key) pendingManualPageRef.current = pg;
-          notifyManualPageChange(pg);
-          onNavigatePage(pg, key ?? null, key ? undefined : {skipLastRead: true});
-        }}
+        onJump={jumpToTarget}
         onClose={() => closeOverlay('quickJump', setQuickJumpOpen)}
       />
 

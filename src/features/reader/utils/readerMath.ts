@@ -1,4 +1,11 @@
-import {SURAH_CATALOG, getJuzForPage, getSurahsOnPage} from '../../../data/surahCatalog';
+import {SURAH_CATALOG} from '../../../data/surahCatalog';
+import {
+  getExactPageForAyah,
+  getExactPageForHizb,
+  getExactPageForJuz,
+  getExactPageForRub,
+} from '../../../data/madaniPageMap';
+import {getPageMeta} from '../../../data/pageMeta';
 import {clampMushafPage, normalizeArabicForSearch, toArabicIndicDigits} from '../../../utils';
 
 /**
@@ -23,8 +30,8 @@ export function getSpreadPages(pageNumber: number): {
 }
 
 /**
- * Computes approximate Rub' el Hizb metadata for any page (1..604)
- * when a page isn't yet hydrated in IndexedDB.
+ * Returns exact authoritative Madani metadata for any page (1..604) synchronously
+ * using the offline `PAGE_META_MAP` lookup (never approximates).
  */
 export function estimatePageNavigationMeta(pageNumber: number): {
   pageNumber: number;
@@ -33,19 +40,13 @@ export function estimatePageNavigationMeta(pageNumber: number): {
   rubInHizb: number; // 1..4
   surahNameAr: string;
 } {
-  const clamped = clampMushafPage(pageNumber);
-  const juzNumber = getJuzForPage(clamped);
-  const surahs = getSurahsOnPage(clamped);
-  const surahNameAr = surahs[0]?.nameAr ?? 'الفاتحة';
-  const approxRubGlobal = Math.min(240, Math.max(1, Math.ceil((clamped / 604) * 240)));
-  const hizbNumber = Math.min(60, Math.ceil(approxRubGlobal / 4));
-  const rubInHizb = ((approxRubGlobal - 1) % 4) + 1;
+  const meta = getPageMeta(clampMushafPage(pageNumber));
   return {
-    pageNumber: clamped,
-    juzNumber,
-    hizbNumber,
-    rubInHizb,
-    surahNameAr,
+    pageNumber: meta.pageNumber,
+    juzNumber: meta.juz,
+    hizbNumber: meta.hizb,
+    rubInHizb: meta.rubInHizb,
+    surahNameAr: meta.primarySurahNameAr,
   };
 }
 
@@ -59,116 +60,207 @@ export function formatScrubberPreview(
 }
 
 export interface QuickJumpTarget {
+  type: 'page' | 'surah' | 'juz' | 'hizb' | 'rub';
   pageNumber: number;
+  surahNumber?: number;
+  ayahNumber?: number;
   ayahKey?: string;
   labelAr: string;
 }
 
-function normalizeDigits(input: string): string {
-  const map: Record<string, string> = {
-    '٠': '0',
-    '١': '1',
-    '٢': '2',
-    '٣': '3',
-    '٤': '4',
-    '٥': '5',
-    '٦': '6',
-    '٧': '7',
-    '٨': '8',
-    '٩': '9',
-  };
-  return input.replace(/[٠-٩]/g, (ch) => map[ch] ?? ch);
+function normalizeQuickJumpInput(input: string): string {
+  return input
+    // Strip invisible BiDi / zero-width / word-joiner marks
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
+    // Normalize Arabic-Indic digits (٠-٩) and Extended Arabic-Indic (۰-۹)
+    .replace(/[٠-٩]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0))
+    .trim();
+}
+
+function findSurahByQuery(rawName: string) {
+  const stripped = rawName
+    .replace(/^(?:سورة|سوره|surah|surat)\s+/i, '')
+    .trim();
+  if (!stripped) return undefined;
+  const norm = normalizeArabicForSearch(stripped);
+  const lower = stripped.toLowerCase();
+
+  // Exact match first (prevents e.g. "ن" matching wrong surah before exact)
+  const exact = SURAH_CATALOG.find(
+    (s) =>
+      normalizeArabicForSearch(s.nameAr) === norm ||
+      s.nameSimple.toLowerCase() === lower ||
+      s.nameTranslatedEn.toLowerCase() === lower
+  );
+  if (exact) return exact;
+
+  return SURAH_CATALOG.find(
+    (s) =>
+      (norm.length > 0 && normalizeArabicForSearch(s.nameAr).includes(norm)) ||
+      s.nameSimple.toLowerCase().includes(lower) ||
+      s.nameTranslatedEn.toLowerCase().includes(lower)
+  );
 }
 
 /**
- * Parses direct Quick Jump input cleanly:
- * - Page number: "142" or "١٤٢"
- * - Surah:Ayah: "2:255" or "٢:٢٥٥"
- * - Juz: "جزء 8", "juz 8", "ج8"
- * - Hizb: "حزب 5", "hizb 5", "ح5"
- * - Rub': "ربع 17", "rub 17", "ر17"
- * - Surah name: "الكهف", "Al-Kahf"
+ * Parses direct Quick Jump input using exact offline Madani coordinates:
+ * - Page number: "142", "١٤٢", "ص 50", "صفحة 50", "p 50", "page 50"
+ * - Surah:Ayah: "2:255", "٢:٢٥٥", "255 2" (ayah surah? checks valid ranges!)
+ * - SurahName + Ayah: "الكهف 10", "سورة الكهف ١٠", "Al-Kahf 10"
+ * - Juz: "جزء 30", "الجزء 8", "juz 8", "ج8"
+ * - Hizb: "حزب 60", "الحزب 5", "hizb 5", "ح5"
+ * - Rub': "ربع 17", "الربع 17", "rub 17", "ر17"
+ * - Surah name alone: "الكهف", "Al-Kahf"
  */
 export function parseQuickJumpQuery(raw: string): QuickJumpTarget | null {
-  const cleaned = normalizeDigits(raw.trim());
+  const cleaned = normalizeQuickJumpInput(raw);
   if (!cleaned) return null;
 
-  // Surah:Ayah citation (e.g., 2:255)
-  const citationMatch = cleaned.match(/^(\d{1,3})\s*[:：]\s*(\d{1,3})$/);
-  if (citationMatch) {
-    const surahNum = Number(citationMatch[1]);
-    const ayahNum = Number(citationMatch[2]);
-    const surah = SURAH_CATALOG.find((s) => s.number === surahNum);
-    if (!surah || ayahNum < 1 || ayahNum > surah.ayahCount) return null;
-    // Proportional estimate inside surah's Madani page range
-    const ratio = surah.ayahCount > 1 ? (ayahNum - 1) / (surah.ayahCount - 1) : 0;
-    const estPage = clampMushafPage(
-      Math.round(surah.pages[0] + ratio * (surah.pages[1] - surah.pages[0]))
-    );
-    return {
-      pageNumber: surahNum === 2 && ayahNum === 255 ? 42 : estPage,
-      ayahKey: `${surahNum}:${ayahNum}`,
-      labelAr: `سورة ${surah.nameAr} (${surahNum}:${ayahNum})`,
-    };
-  }
-
-  // Juz jump
-  const juzMatch = cleaned.match(/^(?:جزء|الجزء|ج|juz)\s*(\d{1,2})$/i);
-  if (juzMatch) {
-    const juz = Math.min(30, Math.max(1, Number(juzMatch[1])));
-    const startPage = juz === 1 ? 1 : (juz - 1) * 20 + 2;
-    return {
-      pageNumber: clampMushafPage(startPage),
-      labelAr: `الجزء ${juz}`,
-    };
-  }
-
-  // Hizb jump
-  const hizbMatch = cleaned.match(/^(?:حزب|الحزب|ح|hizb)\s*(\d{1,2})$/i);
-  if (hizbMatch) {
-    const hizb = Math.min(60, Math.max(1, Number(hizbMatch[1])));
-    const estPage = clampMushafPage(Math.round(((hizb - 1) / 60) * 604) + 1);
-    return {
-      pageNumber: estPage,
-      labelAr: `الحزب ${hizb}`,
-    };
-  }
-
-  // Rub' jump
-  const rubMatch = cleaned.match(/^(?:ربع|الربع|ر|rub)\s*(\d{1,3})$/i);
-  if (rubMatch) {
-    const rub = Math.min(240, Math.max(1, Number(rubMatch[1])));
-    const estPage = clampMushafPage(Math.round(((rub - 1) / 240) * 604) + 1);
-    return {
-      pageNumber: estPage,
-      labelAr: `الربع ${rub}`,
-    };
-  }
-
-  // Pure page number (1..604)
-  if (/^\d{1,3}$/.test(cleaned)) {
-    const page = Number(cleaned);
-    if (page >= 1 && page <= 604) {
+  // 1. Explicit page prefix: "ص 50", "صفحة 50", "page 50", "p50"
+  const pagePrefixMatch = cleaned.match(/^(?:صفحة|صفحه|ص|page|p)\s*[:：]?\s*(\d{1,3})$/i);
+  if (pagePrefixMatch) {
+    const page = Number(pagePrefixMatch[1]);
+    if (Number.isInteger(page) && page >= 1 && page <= 604) {
+      const meta = getPageMeta(page);
       return {
+        type: 'page',
         pageNumber: page,
-        labelAr: `الصفحة ${page}`,
+        labelAr: `الصفحة ${page} — سورة ${meta.primarySurahNameAr}`,
       };
     }
     return null;
   }
 
-  // Surah Arabic/English name lookup
-  const norm = normalizeArabicForSearch(cleaned);
-  const lower = cleaned.toLowerCase();
-  const matchedSurah = SURAH_CATALOG.find(
-    (s) =>
-      normalizeArabicForSearch(s.nameAr).includes(norm) ||
-      s.nameSimple.toLowerCase().includes(lower) ||
-      s.nameTranslatedEn.toLowerCase().includes(lower)
-  );
+  // 2. Surah:Ayah citation (e.g., "2:255" or "٢:٢٥٥")
+  const citationMatch = cleaned.match(/^(\d{1,3})\s*[:：/]\s*(\d{1,3})$/);
+  if (citationMatch) {
+    const surahNum = Number(citationMatch[1]);
+    const ayahNum = Number(citationMatch[2]);
+    const surah = SURAH_CATALOG.find((s) => s.number === surahNum);
+    const exactPage = getExactPageForAyah(surahNum, ayahNum);
+    if (!surah || exactPage === null) return null;
+    return {
+      type: 'surah',
+      pageNumber: exactPage,
+      surahNumber: surahNum,
+      ayahNumber: ayahNum,
+      ayahKey: `${surahNum}:${ayahNum}`,
+      labelAr: `سورة ${surah.nameAr} (${surahNum}:${ayahNum})`,
+    };
+  }
+
+  // 3. Juz jump ("جزء 30", "ج30", "juz 30")
+  const juzMatch = cleaned.match(/^(?:جزء|الجزء|ج|juz)\s*[:：]?\s*(\d{1,2})$/i);
+  if (juzMatch) {
+    const juz = Number(juzMatch[1]);
+    if (!Number.isInteger(juz) || juz < 1 || juz > 30) return null;
+    return {
+      type: 'juz',
+      pageNumber: getExactPageForJuz(juz),
+      labelAr: `الجزء ${juz}`,
+    };
+  }
+
+  // 4. Hizb jump ("حزب 60", "ح5", "hizb 5")
+  const hizbMatch = cleaned.match(/^(?:حزب|الحزب|ح|hizb)\s*[:：]?\s*(\d{1,2})$/i);
+  if (hizbMatch) {
+    const hizb = Number(hizbMatch[1]);
+    if (!Number.isInteger(hizb) || hizb < 1 || hizb > 60) return null;
+    return {
+      type: 'hizb',
+      pageNumber: getExactPageForHizb(hizb),
+      labelAr: `الحزب ${hizb}`,
+    };
+  }
+
+  // 5. Rub' jump ("ربع 17", "ر17", "rub 17")
+  const rubMatch = cleaned.match(/^(?:ربع|الربع|ر|rub)\s*[:：]?\s*(\d{1,3})$/i);
+  if (rubMatch) {
+    const rub = Number(rubMatch[1]);
+    if (!Number.isInteger(rub) || rub < 1 || rub > 240) return null;
+    return {
+      type: 'rub',
+      pageNumber: getExactPageForRub(rub),
+      labelAr: `الربع ${rub}`,
+    };
+  }
+
+  // 6. Two space-separated numbers: support both "2 255" (surah ayah) and "255 2" (ayah surah)
+  const twoNumsMatch = cleaned.match(/^(\d{1,3})\s+(\d{1,3})$/);
+  if (twoNumsMatch) {
+    const a = Number(twoNumsMatch[1]);
+    const b = Number(twoNumsMatch[2]);
+    // Try (surah=a, ayah=b) first
+    const pgDirect = getExactPageForAyah(a, b);
+    const pgReversed = getExactPageForAyah(b, a);
+    if (pgDirect !== null) {
+      const surah = SURAH_CATALOG.find((s) => s.number === a)!;
+      return {
+        type: 'surah',
+        pageNumber: pgDirect,
+        surahNumber: a,
+        ayahNumber: b,
+        ayahKey: `${a}:${b}`,
+        labelAr: `سورة ${surah.nameAr} (${a}:${b})`,
+      };
+    }
+    if (pgReversed !== null) {
+      const surah = SURAH_CATALOG.find((s) => s.number === b)!;
+      return {
+        type: 'surah',
+        pageNumber: pgReversed,
+        surahNumber: b,
+        ayahNumber: a,
+        ayahKey: `${b}:${a}`,
+        labelAr: `سورة ${surah.nameAr} (${b}:${a})`,
+      };
+    }
+    return null;
+  }
+
+  // 7. Pure page number (1..604)
+  if (/^\d{1,3}$/.test(cleaned)) {
+    const page = Number(cleaned);
+    if (page >= 1 && page <= 604) {
+      const meta = getPageMeta(page);
+      return {
+        type: 'page',
+        pageNumber: page,
+        labelAr: `الصفحة ${page} — سورة ${meta.primarySurahNameAr}`,
+      };
+    }
+    return null;
+  }
+
+  // 8. Surah name + ayah number ("الكهف 10", "سورة الكهف ١٠", "Al-Kahf 10")
+  const surahAyahNameMatch = cleaned.match(/^(.+?)\s+(\d{1,3})$/);
+  if (surahAyahNameMatch) {
+    const matchedSurah = findSurahByQuery(surahAyahNameMatch[1]);
+    const ayahNum = Number(surahAyahNameMatch[2]);
+    if (matchedSurah) {
+      const exactPage = getExactPageForAyah(matchedSurah.number, ayahNum);
+      if (exactPage === null) return null;
+      return {
+        type: 'surah',
+        pageNumber: exactPage,
+        surahNumber: matchedSurah.number,
+        ayahNumber: ayahNum,
+        ayahKey: `${matchedSurah.number}:${ayahNum}`,
+        labelAr: `سورة ${matchedSurah.nameAr} (${matchedSurah.number}:${ayahNum})`,
+      };
+    }
+  }
+
+  // 9. Surah Arabic/English name lookup alone ("الكهف", "Al-Kahf")
+  const matchedSurah = findSurahByQuery(cleaned);
   if (matchedSurah) {
     return {
+      type: 'surah',
       pageNumber: matchedSurah.pages[0],
+      surahNumber: matchedSurah.number,
+      ayahNumber: 1,
+      ayahKey: `${matchedSurah.number}:1`,
       labelAr: `سورة ${matchedSurah.nameAr}`,
     };
   }

@@ -112,4 +112,10 @@ export interface IntegrityReport {
   digestSha256: string;
   verifiedAt: number;
   status: 'verified' | 'mismatch' | 'empty';
+  surahsCount?: number;
+  expectedSurahsCount?: number;
+  expectedTotalAyahs?: number;
+  pagesCount?: number;
+  expectedPagesCount?: number;
+  incompleteSurahs?: Array<{surah: number; cached: number; expected: number}>;
 }

@@ -2,7 +2,10 @@ import {db} from '../db/schema';
 import {DEFAULT_EDITION_ID, QURAN_EDITIONS, ensureSeedDatabase} from '../db/seed';
 import {SURAH_CATALOG, getJuzForPage, getSurahMeta, getSurahsOnPage} from '../data/surahCatalog';
 import {
+  TOTAL_MUSHAF_PAGES,
+  TOTAL_QURAN_AYAHS,
   getExactPageForAyah,
+  getExpectedAyahCountForPage,
   getMadaniCoordsForAyah,
   type MadaniAyahCoords,
 } from '../data/madaniPageMap';
@@ -126,15 +129,33 @@ export const quranRepository = {
       .sortBy('globalAyahNumber');
 
     const cachedPage = await db.pages.get(`${editionId}:p${pageNumber}`);
+    const expectedCount = getExpectedAyahCountForPage(pageNumber);
+    const uniqueKeys = new Set(cachedAyahs.map((a) => a.ayahKey));
     const hasSeedOnlyPartial =
       pageNumber === 42 && cachedAyahs.length === 1 && cachedAyahs[0].ayahKey === '2:255';
+    const isPoisonedOrTruncated =
+      cachedAyahs.length > 0 && uniqueKeys.size < expectedCount;
 
-    if (cachedAyahs.length > 0 && !(requireCompletePage && hasSeedOnlyPartial)) {
+    if (
+      cachedAyahs.length > 0 &&
+      !isPoisonedOrTruncated &&
+      !(requireCompletePage && hasSeedOnlyPartial)
+    ) {
       return {
         page: cachedPage ?? null,
         ayahs: cachedAyahs,
         source: 'cache',
-        isPartialSeed: hasSeedOnlyPartial,
+        isPartialSeed: false,
+      };
+    }
+
+    // If online and the cached page is incomplete/poisoned, refresh it from the API
+    if (cachedAyahs.length > 0 && (!allowNetwork || (typeof navigator !== 'undefined' && !navigator.onLine))) {
+      return {
+        page: cachedPage ?? null,
+        ayahs: cachedAyahs,
+        source: 'cache',
+        isPartialSeed: hasSeedOnlyPartial || isPoisonedOrTruncated,
       };
     }
 
@@ -260,13 +281,38 @@ export const quranRepository = {
 
   async getSurahAyahs(
     surahNumber: number,
-    editionId: string = DEFAULT_EDITION_ID
+    editionId: string = DEFAULT_EDITION_ID,
+    options: {allowNetwork?: boolean} = {}
   ): Promise<AyahRecord[]> {
     await ensureSeedDatabase();
-    return db.ayahs
+    const safeSurah = Math.max(1, Math.min(114, Math.round(surahNumber)));
+    const meta = getSurahMeta(safeSurah);
+    const cached = await db.ayahs
       .where('[editionId+surahNumber]')
-      .equals([editionId, surahNumber])
+      .equals([editionId, safeSurah])
       .sortBy('ayahNumber');
+
+    const expectedCount = meta?.ayahCount ?? cached.length;
+    const uniqueCached = new Set(cached.map((a) => a.ayahNumber));
+    const allowNetwork = options.allowNetwork ?? true;
+
+    if (
+      meta &&
+      uniqueCached.size < expectedCount &&
+      allowNetwork &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
+      for (let pg = meta.pages[0]; pg <= meta.pages[1]; pg += 1) {
+        await this.getPage(pg, editionId, {allowNetwork: true, requireCompletePage: true});
+      }
+      const refreshed = await db.ayahs
+        .where('[editionId+surahNumber]')
+        .equals([editionId, safeSurah])
+        .sortBy('ayahNumber');
+      return refreshed;
+    }
+
+    return cached;
   },
 
   async getAyahByKey(
@@ -326,7 +372,34 @@ export const quranRepository = {
   ): Promise<IntegrityReport> {
     await ensureSeedDatabase();
     const records = await db.ayahs.where('editionId').equals(editionId).toArray();
-    return verifyAyahIntegrity(records, 'edition', editionId);
+    const base = await verifyAyahIntegrity(records, 'edition', editionId);
+    const bySurah = new Map<number, Set<number>>();
+    const pagesSet = new Set<number>();
+    for (const r of records) {
+      pagesSet.add(r.pageNumber);
+      let s = bySurah.get(r.surahNumber);
+      if (!s) {
+        s = new Set<number>();
+        bySurah.set(r.surahNumber, s);
+      }
+      s.add(r.ayahNumber);
+    }
+    const incompleteSurahs: Array<{surah: number; cached: number; expected: number}> = [];
+    for (const meta of SURAH_CATALOG) {
+      const cachedCount = bySurah.get(meta.number)?.size ?? 0;
+      if (cachedCount > 0 && cachedCount < meta.ayahCount) {
+        incompleteSurahs.push({surah: meta.number, cached: cachedCount, expected: meta.ayahCount});
+      }
+    }
+    return {
+      ...base,
+      surahsCount: bySurah.size,
+      expectedSurahsCount: SURAH_CATALOG.length,
+      expectedTotalAyahs: TOTAL_QURAN_AYAHS,
+      pagesCount: pagesSet.size,
+      expectedPagesCount: TOTAL_MUSHAF_PAGES,
+      incompleteSurahs,
+    };
   },
 };
 
@@ -347,12 +420,40 @@ async function fetchPageFromPublicApis(
   // Primary: Quran.com API v4 (authoritative KFGQPC Uthmani Hafs with 15-line Madani page map)
   if (editionId === DEFAULT_EDITION_ID) {
     try {
-      const url = `${QURAN_COM_BASE}/verses/by_page/${pageNumber}?language=ar&fields=text_uthmani,chapter_id,page_number,juz_number,hizb_number,rub_el_hizb_number,manzil_number,ruku_number,sajdah_number,sajdah_type&per_page=50`;
-      const response = await fetchWithTimeout(url, 7000);
-      if (response.ok) {
-        const data = (await response.json()) as {verses?: QuranComVersePayload[]};
+      const allVerses: QuranComVersePayload[] = [];
+      let apiPage: number | null = 1;
+      let safetySteps = 0;
+      while (apiPage !== null && safetySteps < 10) {
+        safetySteps += 1;
+        const url = `${QURAN_COM_BASE}/verses/by_page/${pageNumber}?language=ar&fields=text_uthmani,chapter_id,page_number,juz_number,hizb_number,rub_el_hizb_number,manzil_number,ruku_number,sajdah_number,sajdah_type&per_page=50&page=${apiPage}`;
+        const response = await fetchWithTimeout(url, 7000);
+        if (!response.ok) break;
+        const data = (await response.json()) as {
+          verses?: QuranComVersePayload[];
+          pagination?: {next_page?: number | null};
+        };
         if (Array.isArray(data.verses) && data.verses.length > 0) {
-          const ayahs = data.verses.map((v) => {
+          allVerses.push(...data.verses);
+        }
+        apiPage =
+          data.pagination &&
+          typeof data.pagination.next_page === 'number' &&
+          data.pagination.next_page > apiPage
+            ? data.pagination.next_page
+            : null;
+      }
+
+      const expectedOnPage = getExpectedAyahCountForPage(pageNumber);
+      const uniqueVerseKeys = new Set(allVerses.map((v) => v.verse_key));
+      if (allVerses.length > 0 && uniqueVerseKeys.size >= expectedOnPage) {
+        const seen = new Set<string>();
+        const ayahs = allVerses
+          .filter((v) => {
+            if (seen.has(v.verse_key)) return false;
+            seen.add(v.verse_key);
+            return true;
+          })
+          .map((v) => {
             const [sStr, aStr] = v.verse_key.split(':');
             const surahNumber = Number(sStr);
             const ayahNumber = Number(aStr);
@@ -374,14 +475,16 @@ async function fetchPageFromPublicApis(
               sajdah: v.sajdah_number
                 ? {
                     id: v.sajdah_number,
-                    type: v.sajdah_type === 'obligatory' ? ('obligatory' as const) : ('recommended' as const),
+                    type:
+                      v.sajdah_type === 'obligatory'
+                        ? ('obligatory' as const)
+                        : ('recommended' as const),
                   }
                 : null,
               source: 'quran-com-v4' as const,
             };
           });
-          return {ayahs, provider: 'quran-com-v4'};
-        }
+        return {ayahs, provider: 'quran-com-v4'};
       }
     } catch {
       // Fall through to AlQuran.cloud adapter

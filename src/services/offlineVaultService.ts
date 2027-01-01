@@ -282,36 +282,50 @@ export async function downloadTafsirPack(
     } else if (pack.apiSource === 'quran-com-v4' && pack.apiResourceId) {
       for (let s = 1; s <= 114; s += 1) {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-        const res = await fetch(
-          `https://api.quran.com/api/v4/tafsirs/${pack.apiResourceId}/by_chapter/${s}?per_page=300`,
-          {signal}
-        );
-        if (res.ok) {
+        const allTafsirs: Array<{verse_key: string; text: string}> = [];
+        let pageCursor: number | null = 1;
+        let safetyPages = 0;
+        while (pageCursor !== null && safetyPages < 20) {
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          safetyPages += 1;
+          const res = await fetch(
+            `https://api.quran.com/api/v4/tafsirs/${pack.apiResourceId}/by_chapter/${s}?per_page=300&page=${pageCursor}`,
+            {signal}
+          );
+          if (!res.ok) break;
           const json = (await res.json()) as {
             tafsirs?: Array<{verse_key: string; text: string}>;
+            pagination?: {next_page?: number | null};
           };
-          const entries = (json.tafsirs ?? [])
-            .map((t) => {
-              const [sNum, aNum] = t.verse_key.split(':').map(Number);
-              const cleanText = sanitizeTafsirHtmlToText(t.text);
-              return {
-                id: `${packId}:${t.verse_key}`,
-                sourceId: packId,
-                category: source.category,
-                ayahKey: t.verse_key,
-                surahNumber: sNum || s,
-                ayahNumber: aNum || 1,
-                text: cleanText,
-                language: source.language,
-                direction: source.direction,
-                attribution: source.attributionNote,
-                cachedAt: Date.now(),
-              };
-            })
-            .filter((e) => e.text.length > 0);
-          if (entries.length > 0) {
-            await db.tafsirEntries.bulkPut(entries).catch(() => {});
+          if (Array.isArray(json.tafsirs) && json.tafsirs.length > 0) {
+            allTafsirs.push(...json.tafsirs);
           }
+          pageCursor =
+            json.pagination && typeof json.pagination.next_page === 'number' && json.pagination.next_page > pageCursor
+              ? json.pagination.next_page
+              : null;
+        }
+        const entries = allTafsirs
+          .map((t) => {
+            const [sNum, aNum] = t.verse_key.split(':').map(Number);
+            const cleanText = sanitizeTafsirHtmlToText(t.text);
+            return {
+              id: `${packId}:${t.verse_key}`,
+              sourceId: packId,
+              category: source.category,
+              ayahKey: t.verse_key,
+              surahNumber: sNum || s,
+              ayahNumber: aNum || 1,
+              text: cleanText,
+              language: source.language,
+              direction: source.direction,
+              attribution: source.attributionNote,
+              cachedAt: Date.now(),
+            };
+          })
+          .filter((e) => e.text.length > 0);
+        if (entries.length > 0) {
+          await db.tafsirEntries.bulkPut(entries).catch(() => {});
         }
         completed = s;
         onProgress?.(completed, total);

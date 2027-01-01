@@ -1,4 +1,5 @@
 import {db} from './schema';
+import {getExpectedAyahCountForPage} from '../data/madaniPageMap';
 import type {
   AsbabAlNuzulRecord,
   AyahRecord,
@@ -505,7 +506,73 @@ export async function ensureSeedDatabase(): Promise<void> {
       if (wordCount < SEED_WORD_MEANINGS.length) {
         await db.wordMeanings.bulkPut(SEED_WORD_MEANINGS.map((w) => ({...w, cachedAt: now})));
       }
-      return;
+
+      // Startup integrity check: detect any poisoned/truncated cached page or missing seed ayah
+      const cachedAyahs = await db.ayahs
+        .where('editionId')
+        .equals(DEFAULT_EDITION_ID)
+        .toArray();
+      const cachedPages = await db.pages
+        .where('editionId')
+        .equals(DEFAULT_EDITION_ID)
+        .toArray();
+
+      const presentKeys = new Set(cachedAyahs.map((a) => a.ayahKey));
+      const missingSeedAyah = RAW_SEED_AYAHS.some(
+        (raw) => !presentKeys.has(`${raw.surah}:${raw.ayah}`)
+      );
+
+      const pageKeysMap = new Map<number, Set<string>>();
+      for (const a of cachedAyahs) {
+        let set = pageKeysMap.get(a.pageNumber);
+        if (!set) {
+          set = new Set<string>();
+          pageKeysMap.set(a.pageNumber, set);
+        }
+        set.add(a.ayahKey);
+      }
+
+      const poisonedPages = new Set<number>();
+      for (const [pg, keys] of pageKeysMap.entries()) {
+        const expected = getExpectedAyahCountForPage(pg);
+        const isSeedOnly42 = pg === 42 && keys.size === 1 && keys.has('2:255');
+        if (!isSeedOnly42 && keys.size < expected) {
+          poisonedPages.add(pg);
+        }
+      }
+      for (const pRec of cachedPages) {
+        const expected = getExpectedAyahCountForPage(pRec.pageNumber);
+        const isSeedOnly42 =
+          pRec.pageNumber === 42 &&
+          pRec.ayahKeys.length === 1 &&
+          pRec.ayahKeys[0] === '2:255';
+        if (!isSeedOnly42 && pRec.ayahKeys.length < expected) {
+          poisonedPages.add(pRec.pageNumber);
+        }
+      }
+
+      if (poisonedPages.size > 0) {
+        const badPageIds = Array.from(poisonedPages).map((pg) => `${DEFAULT_EDITION_ID}:p${pg}`);
+        const badAyahIds = cachedAyahs
+          .filter((a) => poisonedPages.has(a.pageNumber))
+          .map((a) => a.id);
+        await db.transaction('rw', [db.ayahs, db.pages, db.searchIndex], async () => {
+          if (badAyahIds.length > 0) {
+            await db.ayahs.bulkDelete(badAyahIds);
+            await db.searchIndex.bulkDelete(badAyahIds);
+          }
+          await db.pages.bulkDelete(badPageIds);
+        });
+      }
+
+      const needsSeedRepair =
+        missingSeedAyah ||
+        poisonedPages.has(1) ||
+        poisonedPages.has(42) ||
+        poisonedPages.has(604);
+      if (!needsSeedRepair) {
+        return;
+      }
     }
 
     await db.editions.bulkPut(QURAN_EDITIONS);

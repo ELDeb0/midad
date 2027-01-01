@@ -74,6 +74,7 @@ export default defineConfig(() => {
     base: '/',
     build: {
       outDir: 'dist',
+      sourcemap: false,
     },
     define: {
       __MIDAD_FIREBASE_FALLBACK__: JSON.stringify(loadFirebaseAppletFallback()),

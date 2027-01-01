@@ -139,6 +139,7 @@ interface MidadStoreState {
   authTab: AccountTabId | undefined;
   authRedirect: string | undefined;
   sadaqahTab: 'duas' | 'wall';
+  sadaqahId: string | null;
   hifzMode: 'echo' | 'reveal' | 'revision' | 'mutashabihat' | undefined;
   hifzSurah: number | undefined;
   hifzAyah: number | undefined;
@@ -253,6 +254,7 @@ export const useMidadStore = create<MidadStoreState>((set, get) => ({
   authTab: initialRoute.authTab,
   authRedirect: initialRoute.view === 'account' ? initialRoute.redirect : undefined,
   sadaqahTab: initialRoute.view === 'sadaqah' && initialRoute.sadaqahTab ? initialRoute.sadaqahTab : 'duas',
+  sadaqahId: initialRoute.view === 'sadaqah' && initialRoute.sadaqahId ? initialRoute.sadaqahId : null,
   hifzMode: initialRoute.view === 'hifz' ? initialRoute.hifzMode : undefined,
   hifzSurah: initialRoute.view === 'hifz' ? initialRoute.surah : undefined,
   hifzAyah: initialRoute.view === 'hifz' ? initialRoute.ayah : undefined,
@@ -315,6 +317,7 @@ export const useMidadStore = create<MidadStoreState>((set, get) => ({
             : route.view === 'sadaqah'
               ? state.sadaqahTab
               : state.sadaqahTab,
+        sadaqahId: route.view === 'sadaqah' ? route.sadaqahId ?? null : null,
         hifzMode: route.view === 'hifz' ? route.hifzMode : state.hifzMode,
         hifzSurah: route.view === 'hifz' ? route.surah : undefined,
         hifzAyah: route.view === 'hifz' ? route.ayah : undefined,

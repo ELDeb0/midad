@@ -145,6 +145,7 @@ function MidadAppShell() {
     settingsSection,
     adhkarCategoryId,
     sadaqahTab,
+    sadaqahId,
     hifzMode,
     hifzSurah,
     hifzAyah,
@@ -914,8 +915,10 @@ function MidadAppShell() {
                 <Suspense fallback={<ParchmentViewSkeleton />}>
                   <SadaqahPage
                     initialTab={sadaqahTab}
+                    initialMemorialId={sadaqahId}
                     useArabicIndic={settings.typography.useArabicIndicNumerals}
                     onChangeTab={(tab) => navigate({view: 'sadaqah', sadaqahTab: tab}, true)}
+                    onClearMemorialId={() => navigate({view: 'sadaqah', sadaqahTab: 'wall'}, true)}
                     onOpenSubmit={() => navigate({view: 'sadaqahSubmit'})}
                     onReadQuranPage={() =>
                       navigate({view: 'reader', page: lastRead.pageNumber || 1})

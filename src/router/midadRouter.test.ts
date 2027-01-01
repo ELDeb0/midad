@@ -71,6 +71,12 @@ describe('midadRouter', () => {
     assert.deepEqual(parseRoute('/sadaqah', '?tab=wall'), {view: 'sadaqah', sadaqahTab: 'wall'});
     assert.deepEqual(parseRoute('/sadaqah/submit'), {view: 'sadaqahSubmit'});
     assert.deepEqual(parseRoute('/sadaqah/review'), {view: 'sadaqahReview'});
+    assert.deepEqual(parseRoute('/sadaqah/abc_123-XYZ'), {
+      view: 'sadaqah',
+      sadaqahTab: 'wall',
+      sadaqahId: 'abc_123-XYZ',
+    });
+    assert.deepEqual(parseRoute('/sadaqah/bad!id'), {view: 'notFound'});
     assert.deepEqual(parseRoute('/account', '?tab=login&redirect=/sadaqah/submit'), {
       view: 'account',
       authTab: 'signin',
@@ -117,6 +123,10 @@ describe('midadRouter', () => {
     assert.equal(buildRoutePath({view: 'sadaqah', sadaqahTab: 'wall'}), '/sadaqah?tab=wall');
     assert.equal(buildRoutePath({view: 'sadaqahSubmit'}), '/sadaqah/submit');
     assert.equal(buildRoutePath({view: 'sadaqahReview'}), '/sadaqah/review');
+    assert.equal(
+      buildRoutePath({view: 'sadaqah', sadaqahTab: 'wall', sadaqahId: 'abc_123-XYZ'}),
+      '/sadaqah/abc_123-XYZ'
+    );
     assert.equal(
       buildRoutePath({view: 'account', authTab: 'signup', redirect: '/sadaqah/submit'}),
       '/account?tab=signup&redirect=/sadaqah/submit'

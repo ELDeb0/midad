@@ -8,6 +8,7 @@ import {MemorialCard} from './components/MemorialCard';
 import {MemorialDuaModal} from './components/MemorialDuaModal';
 import {
   SadaqahServiceError,
+  fetchPublicMemorialById,
   fetchPublicMemorialPool,
   type SadaqahPublicMemorial,
 } from './services/sadaqahService';
@@ -17,8 +18,10 @@ const WALL_PAGE_SIZE = 12;
 
 export interface SadaqahPageProps {
   initialTab?: 'duas' | 'wall';
+  initialMemorialId?: string | null;
   useArabicIndic: boolean;
   onChangeTab: (tab: 'duas' | 'wall') => void;
+  onClearMemorialId?: () => void;
   onOpenSubmit: () => void;
   onReadQuranPage: () => void;
   onBack: () => void;
@@ -27,8 +30,10 @@ export interface SadaqahPageProps {
 
 export const SadaqahPage: React.FC<SadaqahPageProps> = ({
   initialTab = 'duas',
+  initialMemorialId = null,
   useArabicIndic,
   onChangeTab,
+  onClearMemorialId,
   onOpenSubmit,
   onReadQuranPage,
   onBack,
@@ -72,6 +77,25 @@ export const SadaqahPage: React.FC<SadaqahPageProps> = ({
       void loadInitialWall();
     }
   }, [activeTab, wallLoadedOnce, loadingWall, loadInitialWall]);
+
+  useEffect(() => {
+    if (!initialMemorialId) return;
+    let cancelled = false;
+    setActiveTab('wall');
+    void (async () => {
+      const found = await fetchPublicMemorialById(initialMemorialId);
+      if (cancelled) return;
+      if (found) {
+        setSelectedMemorial(found);
+      } else {
+        onToast?.('هذه الحالة غير متوفرة حالياً أو تمت إزالتها');
+        onClearMemorialId?.();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialMemorialId, onClearMemorialId, onToast]);
 
   const handleReshuffle = () => {
     if (shuffledPool.length <= 1) return;
@@ -303,7 +327,12 @@ export const SadaqahPage: React.FC<SadaqahPageProps> = ({
 
       <MemorialDuaModal
         memorial={selectedMemorial}
-        onClose={() => setSelectedMemorial(null)}
+        onClose={() => {
+          setSelectedMemorial(null);
+          if (initialMemorialId) {
+            onClearMemorialId?.();
+          }
+        }}
         onReadQuranPage={onReadQuranPage}
         onToast={onToast}
       />

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "prebuild": "node scripts/generate-sitemap.mjs",
-    "build": "vite build",
+    "verify": "node scripts/verify-integrity.mjs",
+    "verify:live": "node scripts/verify-live.mjs",
+    "build": "npm run verify && tsc --noEmit && vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

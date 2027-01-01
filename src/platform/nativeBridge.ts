@@ -182,6 +182,7 @@ export const clipboardBridge = {
 export interface SharePayload {
   title?: string;
   text?: string;
+  url?: string;
   files?: File[];
 }
 
@@ -194,6 +195,10 @@ export type ShareOutcome = 'shared' | 'copied' | 'cancelled' | 'unsupported';
  */
 export const shareBridge = {
   async share(payload: SharePayload): Promise<ShareOutcome> {
+    const clipboardFallbackText =
+      payload.url && payload.text
+        ? `${payload.text}\n${payload.url}`
+        : payload.url || payload.text || '';
     try {
       if (
         payload.files &&
@@ -206,6 +211,7 @@ export const shareBridge = {
           files: payload.files,
           title: payload.title,
           text: payload.text,
+          ...(payload.url ? {url: payload.url} : {}),
         });
         return 'shared';
       }
@@ -217,19 +223,20 @@ export const shareBridge = {
         await navigator.share({
           title: payload.title,
           text: payload.text,
+          ...(payload.url ? {url: payload.url} : {}),
         });
         return 'shared';
       }
-      if (payload.text) {
-        const copied = await clipboardBridge.copyText(payload.text);
+      if (clipboardFallbackText) {
+        const copied = await clipboardBridge.copyText(clipboardFallbackText);
         return copied ? 'copied' : 'unsupported';
       }
       return 'unsupported';
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       if (name === 'AbortError') return 'cancelled';
-      if (payload.text) {
-        const copied = await clipboardBridge.copyText(payload.text);
+      if (clipboardFallbackText) {
+        const copied = await clipboardBridge.copyText(clipboardFallbackText);
         return copied ? 'copied' : 'unsupported';
       }
       return 'unsupported';

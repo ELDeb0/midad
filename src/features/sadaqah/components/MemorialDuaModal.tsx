@@ -1,5 +1,5 @@
 import React, {useEffect} from 'react';
-import {BookOpen, Copy, Share2, X} from 'lucide-react';
+import {BookOpen, Copy, Link2, Share2, X} from 'lucide-react';
 import {
   getHonorificAr,
   getPersonalizedDeceasedDuas,
@@ -38,6 +38,11 @@ export const MemorialDuaModal: React.FC<MemorialDuaModalProps> = ({
   const honorific = getHonorificAr(memorial.deceasedGender);
   const duas = getPersonalizedDeceasedDuas(memorial.deceasedName, memorial.deceasedGender);
   const pronoun = memorial.deceasedGender === 'female' ? 'عنها' : 'عنه';
+  const origin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://midad-five-iota.vercel.app';
+  const memorialShareUrl = `${origin}/sadaqah/${encodeURIComponent(memorial.id)}`;
 
   const handleCopy = async (text: string) => {
     const full = `${text}\n\n— صدقة جارية ودعاء لـ ${memorial.deceasedName} (${honorific})`;
@@ -48,12 +53,26 @@ export const MemorialDuaModal: React.FC<MemorialDuaModalProps> = ({
   const handleShare = async (text: string) => {
     const title = `دعاء لـ ${memorial.deceasedName}`;
     const full = `${text}\n\n— صدقة جارية ودعاء لـ ${memorial.deceasedName} (${honorific}) | مِداد`;
-    const outcome = await shareBridge.share({title, text: full});
+    const outcome = await shareBridge.share({title, text: full, url: memorialShareUrl});
     if (outcome === 'copied') {
       onToast?.('نُسخ الدعاء للمشاركة');
     } else if (outcome === 'unsupported') {
-      await clipboardBridge.copyText(full);
+      await clipboardBridge.copyText(`${full}\n${memorialShareUrl}`);
       onToast?.('نُسخ الدعاء للمشاركة');
+    }
+  };
+
+  const handleShareCaseLink = async () => {
+    const title = `ادعُ لـ ${memorial.deceasedName} ${honorific} | مِداد`;
+    const text = memorial.shortDua
+      ? `${memorial.shortDua} — صدقة جارية على مِداد`
+      : `ادعُ لـ ${memorial.deceasedName} ${honorific} — صدقة جارية على مِداد`;
+    const outcome = await shareBridge.share({title, text, url: memorialShareUrl});
+    if (outcome === 'copied') {
+      onToast?.('تم نسخ رابط الدعاء');
+    } else if (outcome === 'unsupported') {
+      await clipboardBridge.copyText(memorialShareUrl);
+      onToast?.('تم نسخ رابط الدعاء');
     }
   };
 
@@ -132,18 +151,28 @@ export const MemorialDuaModal: React.FC<MemorialDuaModalProps> = ({
           ))}
         </div>
 
-        <div className="border-t border-hairline px-5 sm:px-6 py-4 bg-canvas/40 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onReadQuranPage();
-            }}
-            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[var(--midad-accent)]/45 bg-accent-soft/60 px-5 text-sm font-medium text-accent hover:bg-accent-soft transition-colors cursor-pointer"
-          >
-            <BookOpen size={16} strokeWidth={1.45} />
-            <span>اقرأ صفحة صدقة جارية {pronoun}</span>
-          </button>
+        <div className="border-t border-hairline px-5 sm:px-6 py-4 bg-canvas/40 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5 shrink-0">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onReadQuranPage();
+              }}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[var(--midad-accent)]/45 bg-accent-soft/60 px-4 text-sm font-medium text-accent hover:bg-accent-soft transition-colors cursor-pointer"
+            >
+              <BookOpen size={16} strokeWidth={1.45} />
+              <span>اقرأ صفحة صدقة جارية {pronoun}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleShareCaseLink()}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-hairline bg-sheet px-4 text-sm font-medium text-ink-secondary hover:text-ink hover:border-hairline-strong transition-colors cursor-pointer"
+            >
+              <Link2 size={16} strokeWidth={1.45} />
+              <span>مشاركة رابط الحالة</span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={onClose}

@@ -20,8 +20,15 @@ export interface ParsedRoute {
   feedbackRef?: string;
   feedbackLabelAr?: string;
   sadaqahTab?: 'duas' | 'wall';
+  sadaqahId?: string;
   hifzMode?: 'echo' | 'reveal' | 'revision' | 'mutashabihat';
   hifzKhatmaLink?: boolean;
+}
+
+const SADAQAH_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function isValidSadaqahId(raw: string | null | undefined): raw is string {
+  return typeof raw === 'string' && SADAQAH_ID_PATTERN.test(raw);
 }
 
 /**
@@ -191,6 +198,14 @@ export function parseRoute(pathname: string, search = ''): ParsedRoute {
   }
   if (cleanPath === '/sadaqah/submit') return {view: 'sadaqahSubmit'};
   if (cleanPath === '/sadaqah/review') return {view: 'sadaqahReview'};
+  const sadaqahDetailMatch = cleanPath.match(/^\/sadaqah\/([^/]+)$/);
+  if (sadaqahDetailMatch) {
+    const candidateId = sadaqahDetailMatch[1];
+    if (!isValidSadaqahId(candidateId)) {
+      return {view: 'notFound'};
+    }
+    return {view: 'sadaqah', sadaqahTab: 'wall', sadaqahId: candidateId};
+  }
   if (cleanPath === '/sadaqah') {
     const rawTab = (params.get('tab') ?? '').toLowerCase();
     const sadaqahTab: 'duas' | 'wall' | undefined =
@@ -302,6 +317,9 @@ export function buildRoutePath(route: ParsedRoute): string {
     case 'feedbackInbox':
       return '/feedback/inbox';
     case 'sadaqah':
+      if (route.sadaqahId && isValidSadaqahId(route.sadaqahId)) {
+        return `/sadaqah/${route.sadaqahId}`;
+      }
       return route.sadaqahTab === 'wall' ? '/sadaqah?tab=wall' : '/sadaqah';
     case 'sadaqahSubmit':
       return '/sadaqah/submit';

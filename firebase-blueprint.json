@@ -295,7 +295,8 @@
         "shortDua": { "type": "string", "maxLength": 120 },
         "photoDataUrl": { "type": "string", "maxLength": 200000 },
         "photoUrl": { "type": "string", "maxLength": 500 },
-        "approvedAt": { "type": "string", "format": "date-time" }
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "randomKey": { "type": "number", "minimum": 0, "maximum": 1 }
       },
       "required": [
         "deceasedName",

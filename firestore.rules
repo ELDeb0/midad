@@ -372,7 +372,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'deceasedName', 'deceasedGender', 'shortDua',
-          'photoDataUrl', 'photoUrl', 'approvedAt'
+          'photoDataUrl', 'photoUrl', 'approvedAt', 'randomKey'
         ])
         && data.deceasedName is string
         && data.deceasedName.size() >= 5
@@ -381,7 +381,8 @@ service cloud.firestore {
         && data.shortDua is string
         && data.shortDua.size() <= 120
         && isValidSadaqahImageFields(data)
-        && data.approvedAt == request.time;
+        && data.approvedAt == request.time
+        && (!('randomKey' in data) || ((data.randomKey is int || data.randomKey is float) && data.randomKey >= 0 && data.randomKey <= 1));
     }
 
     // --- User profile (PII strictly owner-only, zero privilege escalation) ---

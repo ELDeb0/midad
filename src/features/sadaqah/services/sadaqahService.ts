@@ -39,6 +39,8 @@ export interface SadaqahPublicMemorial {
   photoDataUrl: string;
   photoUrl: string;
   approvedAtMs: number;
+  /** Optional uniform random sort key in [0, 1) attached on approval for scalable window sampling. */
+  randomKey?: number;
 }
 
 export interface SadaqahSubmissionRecord {
@@ -146,11 +148,32 @@ export async function loadSubmitterIdentitySnapshot(
 }
 
 const PUBLIC_POOL_CACHE_KEY = 'midad:sadaqah:public-pool:v1';
-const PUBLIC_POOL_CACHE_TTL_MS = 5 * 60 * 1000;
-let memoryPublicPoolCache: {items: SadaqahPublicMemorial[]; savedAt: number} | null = null;
+const PUBLIC_POOL_CACHE_TTL_MS = 10 * 60 * 1000;
+let memoryPublicPoolCache: {items: SadaqahPublicMemorial[]; fetchedAt: number} | null = null;
+
+/**
+ * Generates a uniform cryptographically random float in [0, 1).
+ * Used for unbiased `randomKey` assignment on approval and randomized window pivots.
+ */
+export function generateUniformRandomKey(): number {
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    return buf[0] / 2 ** 32;
+  }
+  return Math.random();
+}
 
 function mapPublicMemorialDoc(d: QueryDocumentSnapshot): SadaqahPublicMemorial {
   const data = d.data() as Record<string, unknown>;
+  const rawRandomKey = data.randomKey;
+  const randomKey =
+    typeof rawRandomKey === 'number' &&
+    Number.isFinite(rawRandomKey) &&
+    rawRandomKey >= 0 &&
+    rawRandomKey <= 1
+      ? rawRandomKey
+      : undefined;
   return {
     id: d.id,
     deceasedName: typeof data.deceasedName === 'string' ? data.deceasedName : '',
@@ -159,19 +182,26 @@ function mapPublicMemorialDoc(d: QueryDocumentSnapshot): SadaqahPublicMemorial {
     photoDataUrl: typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
     photoUrl: typeof data.photoUrl === 'string' ? data.photoUrl : '',
     approvedAtMs: toMillis(data.approvedAt),
+    ...(randomKey !== undefined ? {randomKey} : {}),
   };
 }
 
-function readCachedPublicPool(): {items: SadaqahPublicMemorial[]; savedAt: number} | null {
+function readCachedPublicPool(): {items: SadaqahPublicMemorial[]; fetchedAt: number} | null {
   if (memoryPublicPoolCache) return memoryPublicPoolCache;
   try {
     const raw = sessionStorage.getItem(PUBLIC_POOL_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as {items?: unknown; savedAt?: unknown};
-    if (Array.isArray(parsed.items) && typeof parsed.savedAt === 'number') {
+    const parsed = JSON.parse(raw) as {items?: unknown; fetchedAt?: unknown; savedAt?: unknown};
+    const ts =
+      typeof parsed.fetchedAt === 'number'
+        ? parsed.fetchedAt
+        : typeof parsed.savedAt === 'number'
+          ? parsed.savedAt
+          : null;
+    if (Array.isArray(parsed.items) && ts !== null) {
       const result = {
         items: parsed.items as SadaqahPublicMemorial[],
-        savedAt: parsed.savedAt,
+        fetchedAt: ts,
       };
       memoryPublicPoolCache = result;
       return result;
@@ -183,7 +213,7 @@ function readCachedPublicPool(): {items: SadaqahPublicMemorial[]; savedAt: numbe
 }
 
 function writeCachedPublicPool(items: SadaqahPublicMemorial[]): void {
-  const payload = {items, savedAt: Date.now()};
+  const payload = {items, fetchedAt: Date.now()};
   memoryPublicPoolCache = payload;
   try {
     sessionStorage.setItem(PUBLIC_POOL_CACHE_KEY, JSON.stringify(payload));
@@ -204,21 +234,56 @@ export function invalidatePublicPoolCache(): void {
 /**
  * Fetches a bounded, unbiased pool of public `sadaqah_public` memorials
  * (ZERO submitter PII, NO `orderBy('approvedAt', 'desc')` recency bias).
- * Callers shuffle once per visit via `fairShuffle` so every memorial has
- * an equal chance to be seen and prayed for.
+ * Cached in `sessionStorage` for 10 minutes as `{ fetchedAt, items }` so rapid
+ * navigation between Home (`/`) and `/sadaqah` minimizes Firestore read cost,
+ * while callers ALWAYS run `fairShuffle` fresh in memory on every visit.
  *
- * Scalability note: If published memorials grow well beyond ~100 documents,
- * consider adding a numeric `randomKey: Math.random()` field on approval and
- * querying a random window (`where('randomKey', '>=', pivot), limit(24)`)
- * with wrap-around fallback to keep read costs bounded.
+ * Scalable >100-doc path: When the initial fetch hits `poolLimit` (100 docs),
+ * switches automatically to two randomized `randomKey` windows around a uniform
+ * pivot (`>= pivot` + wrap-around `< pivot`) so read cost stays flat as the
+ * sanctuary grows. Legacy docs without `randomKey` remain fully compatible.
  */
+async function fetchRandomKeyWindow(
+  db: Firestore,
+  windowSize: number
+): Promise<SadaqahPublicMemorial[]> {
+  const pivot = generateUniformRandomKey();
+  const upperSnap = await getDocs(
+    query(
+      collection(db, 'sadaqah_public'),
+      where('randomKey', '>=', pivot),
+      orderBy('randomKey'),
+      limit(windowSize)
+    )
+  );
+  const byId = new Map<string, SadaqahPublicMemorial>();
+  for (const d of upperSnap.docs) {
+    byId.set(d.id, mapPublicMemorialDoc(d));
+  }
+  if (byId.size < windowSize) {
+    const remaining = windowSize - byId.size;
+    const lowerSnap = await getDocs(
+      query(
+        collection(db, 'sadaqah_public'),
+        where('randomKey', '<', pivot),
+        orderBy('randomKey'),
+        limit(remaining)
+      )
+    );
+    for (const d of lowerSnap.docs) {
+      byId.set(d.id, mapPublicMemorialDoc(d));
+    }
+  }
+  return Array.from(byId.values());
+}
+
 export async function fetchPublicMemorialPool(options?: {
   forceRefresh?: boolean;
   maxPoolSize?: number;
 }): Promise<{items: SadaqahPublicMemorial[]; fromCache: boolean; offlineFallback: boolean}> {
   const cached = readCachedPublicPool();
   const isCacheFresh = Boolean(
-    cached && Date.now() - cached.savedAt < PUBLIC_POOL_CACHE_TTL_MS
+    cached && Date.now() - cached.fetchedAt < PUBLIC_POOL_CACHE_TTL_MS
   );
   if (cached && isCacheFresh && !options?.forceRefresh) {
     return {items: cached.items, fromCache: true, offlineFallback: false};
@@ -233,7 +298,20 @@ export async function fetchPublicMemorialPool(options?: {
 
   try {
     const snap = await getDocs(query(collection(runtime.db, 'sadaqah_public'), limit(poolLimit)));
-    const items = snap.docs.map(mapPublicMemorialDoc);
+    let items = snap.docs.map(mapPublicMemorialDoc);
+
+    // Prepare cleanly for >100 published docs using two flat randomized randomKey windows
+    if (snap.size >= poolLimit) {
+      try {
+        const windowed = await fetchRandomKeyWindow(runtime.db, Math.min(poolLimit, 60));
+        if (windowed.length > 0) {
+          items = windowed;
+        }
+      } catch {
+        // Gracefully fall back to the bounded pool when legacy docs lack randomKey
+      }
+    }
+
     writeCachedPublicPool(items);
     return {items, fromCache: false, offlineFallback: false};
   } catch (err) {
@@ -250,6 +328,61 @@ export async function fetchPublicMemorialPool(options?: {
       'unknown',
       'تعذّر تحميل البطاقات المنشورة حالياً. يرجى المحاولة بعد قليل.'
     );
+  }
+}
+
+const PUBLIC_MEMORIAL_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+/**
+ * Fetches a single approved memorial from `sadaqah_public/{id}` (zero PII).
+ * Checks the in-memory / sessionStorage pool first to save Firestore reads,
+ * and returns `null` if the ID is invalid, missing, or unpublished.
+ */
+export async function fetchPublicMemorialById(
+  id: string
+): Promise<SadaqahPublicMemorial | null> {
+  const safeId = String(id ?? '').trim();
+  if (!PUBLIC_MEMORIAL_ID_RE.test(safeId)) {
+    return null;
+  }
+
+  const cached = readCachedPublicPool();
+  if (cached) {
+    const hit = cached.items.find((item) => item.id === safeId);
+    if (hit) return hit;
+  }
+
+  const runtime = getFirebaseRuntime();
+  if (!runtime) {
+    return null;
+  }
+
+  try {
+    const snap = await getDoc(doc(runtime.db, 'sadaqah_public', safeId));
+    if (!snap.exists()) {
+      return null;
+    }
+    const data = snap.data() as Record<string, unknown>;
+    const rawRandomKey = data.randomKey;
+    const randomKey =
+      typeof rawRandomKey === 'number' &&
+      Number.isFinite(rawRandomKey) &&
+      rawRandomKey >= 0 &&
+      rawRandomKey <= 1
+        ? rawRandomKey
+        : undefined;
+    return {
+      id: snap.id,
+      deceasedName: typeof data.deceasedName === 'string' ? data.deceasedName : '',
+      deceasedGender: data.deceasedGender === 'female' ? 'female' : 'male',
+      shortDua: typeof data.shortDua === 'string' ? data.shortDua : '',
+      photoDataUrl: typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
+      photoUrl: typeof data.photoUrl === 'string' ? data.photoUrl : '',
+      approvedAtMs: toMillis(data.approvedAt),
+      ...(randomKey !== undefined ? {randomKey} : {}),
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -592,6 +725,7 @@ export async function approveSadaqahSubmission(
     photoDataUrl: submission.photoDataUrl,
     photoUrl: submission.photoUrl,
     approvedAt: serverTimestamp(),
+    randomKey: generateUniformRandomKey(),
   });
   batch.update(doc(runtime.db, 'sadaqah_submissions', submission.id), {
     status: 'approved',
@@ -621,6 +755,7 @@ export async function rejectSadaqahSubmission(
     reviewedAt: serverTimestamp(),
   });
   await batch.commit();
+  invalidatePublicPoolCache();
 }
 
 /**

@@ -275,7 +275,7 @@ const UTHMANIC_PHRASE_SPLITS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 const ORNAMENTAL_OR_WAQF_REGEX =
-  /[\u06D6-\u06ED\u06DD\u06DE\u06E9\u0600-\u0605\u0610-\u061A\u0640\u0660-\u0669\u08D3-\u08FF\u200B-\u200F\u202A-\u202E\uFEFF]/g;
+  /[\u0610-\u061A\u064B-\u065F\u06D6-\u06ED\u06DD\u06DE\u06E9\u0600-\u0605\u08D3-\u08FF\u0640\u0660-\u0669\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 // Harakat EXCEPT dagger alif (\u0670) so we can produce dual Variant A/B cleanly
 const HARAKAT_EXCEPT_DAGGER_REGEX = /[\u064B-\u065F]/g;
 const NON_ARABIC_WORD_REGEX = /[^\u0621-\u064A\s]+/g;
@@ -371,6 +371,18 @@ export function buildWordVariants(raw: string): string[] {
   }
 
   return Array.from(set);
+}
+
+/**
+ * Bulletproof NFC-first Arabic Quranic word normalizer:
+ * 1) .normalize('NFC') merges decomposed Hamza/Maddah (ا + \u0654 -> أ) BEFORE stripping marks.
+ * 2) Strips ALL Quranic diacritics, combining marks, tatweel, waqf signs, and invisible BiDi/ZW chars.
+ * 3) Strips brackets, digits, punctuation, and ayah ornaments so only pure Arabic word letters remain.
+ * 4) Unifies Alef forms [أإآٱٲٳ] -> ا, ؤ -> و, ئ -> ي, ة -> ه, ى -> ي, while keeping
+ *    dual dagger-alif expansions (\u0670 dropped vs expanded to ا) intact.
+ */
+export function normalizeArabicWord(raw: string): string {
+  return normalizeQuranWord(raw);
 }
 
 /**
@@ -474,29 +486,37 @@ export interface DisplayWordToken {
 
 export function buildDisplayWordTokens(uthmaniText: string): DisplayWordToken[] {
   const rawWords = uthmaniText
+    .normalize('NFC')
     .trim()
     .split(/\s+/)
     .filter((w) => {
-      const stripped = w.replace(/[\u06D6-\u06ED\u06DD\u06DE\u06E9\u0640\s]/g, '');
-      return stripped.length > 0 && /[\u0621-\u064A]/.test(stripped);
+      const stripped = w
+        .replace(ORNAMENTAL_OR_WAQF_REGEX, '')
+        .replace(/\u0670/g, '')
+        .trim();
+      return stripped.length > 0 && /[\u0621-\u064A]/.test(stripped) && tokenizeQuranText(w).length > 0;
     });
 
-  return rawWords.map((raw, index) => {
-    const parts = tokenizeQuranText(raw);
-    const normalized = parts.join('') || normalizeQuranWord(raw);
-    const variantSet = new Set<string>(buildWordVariants(raw));
-    variantSet.add(normalized);
-    if (parts.length > 1) {
-      variantSet.add(parts.join(''));
-    }
-    return {
-      index,
-      raw,
-      normalized,
-      variants: Array.from(variantSet).filter(Boolean),
-      spokenParts: parts.length > 0 ? parts : [normalized],
-    };
-  });
+  return rawWords
+    .map((raw, index) => {
+      const parts = tokenizeQuranText(raw);
+      const normalized = parts.join('') || normalizeQuranWord(raw);
+      if (!normalized) return null;
+      const variantSet = new Set<string>(buildWordVariants(raw));
+      variantSet.add(normalized);
+      if (parts.length > 1) {
+        variantSet.add(parts.join(''));
+      }
+      return {
+        index,
+        raw,
+        normalized,
+        variants: Array.from(variantSet).filter(Boolean),
+        spokenParts: parts.length > 0 ? parts : [normalized],
+      };
+    })
+    .filter((tok): tok is DisplayWordToken => tok !== null)
+    .map((tok, index) => ({...tok, index}));
 }
 
 export function levenshteinDistance(a: string, b: string): number {
@@ -976,48 +996,61 @@ export interface RevealAdvanceResult {
   completed: boolean;
 }
 
+export interface ProgressiveAlignmentResult extends RevealAdvanceResult {
+  nextTurnStartCursor: number;
+  nextSpokenOffset: number;
+  matchedTranscript: string;
+  spokenTokens: string[];
+}
+
 /**
- * Streaming word-pointer matcher for Blank-Page Voice Reveal Mode.
- * Supports Huruf Muqatta'at, 1-to-2 splits, 2-to-1 merges, and a 3-word lookahead anti-stuck rule:
- * matching 2 consecutive upcoming words (OR reaching the page/ayah ending) automatically
- * bypasses an unrecognized word instead of trapping the learner forever.
+ * Pure, side-effect-free, idempotent multi-word sequential aligner.
+ * Loops through ALL spokenTokens in ONE pass (zero single-word cap, zero premature break).
+ * Supports:
+ * - Huruf Muqatta'at multi-word spoken forms (`الم` <-> `الف لام ميم`)
+ * - 1-to-2 split matches & 2-to-1 merged matches
+ * - Strict sequential repeated-word safety (`الناس` in 114:1,2,3,5 never jumps ahead!)
+ * - 3-word lookahead anti-stall: gently marks skipped word(s) while revealing every
+ *   subsequent matching word cleanly.
  */
-export function advanceRevealCursor(
+export function matchProgressiveWords(
   expectedWords: DisplayWordToken[],
-  transcript: string,
-  currentCursor: number,
-  consumedSpokenOffset = 0
+  startCursor: number,
+  spokenTokens: readonly string[],
+  startSpokenIdx = 0
 ): RevealAdvanceResult & {nextSpokenOffset: number} {
   const totalWords = expectedWords.length;
-  if (currentCursor >= totalWords) {
+  const safeCursor = Math.max(0, Math.min(totalWords, startCursor));
+  if (safeCursor >= totalWords) {
     return {
       nextCursor: totalWords,
       newlyMatchedIndices: [],
       skippedIndices: [],
       completed: true,
-      nextSpokenOffset: consumedSpokenOffset,
+      nextSpokenOffset: startSpokenIdx,
     };
   }
 
-  const spoken = tokenizeQuranText(transcript);
-  if (spoken.length <= consumedSpokenOffset) {
+  if (spokenTokens.length <= startSpokenIdx) {
     return {
-      nextCursor: currentCursor,
+      nextCursor: safeCursor,
       newlyMatchedIndices: [],
       skippedIndices: [],
       completed: false,
-      nextSpokenOffset: consumedSpokenOffset,
+      nextSpokenOffset: startSpokenIdx,
     };
   }
 
-  let cursor = currentCursor;
-  let sIdx = consumedSpokenOffset;
+  // Mutable copy for matchDisplayTokenAt helper compatibility
+  const tokens = spokenTokens as string[];
+  let cursor = safeCursor;
+  let sIdx = Math.max(0, startSpokenIdx);
   const newlyMatchedIndices: number[] = [];
   const skippedIndices: number[] = [];
 
-  while (sIdx < spoken.length && cursor < totalWords) {
+  while (sIdx < tokens.length && cursor < totalWords) {
     // 1) Direct 1-to-1 / 1-to-N / Huruf Muqatta'at match at cursor
-    const directConsumed = matchDisplayTokenAt(expectedWords[cursor], spoken, sIdx);
+    const directConsumed = matchDisplayTokenAt(expectedWords[cursor], tokens, sIdx);
     if (directConsumed > 0) {
       newlyMatchedIndices.push(expectedWords[cursor].index);
       cursor += 1;
@@ -1028,7 +1061,7 @@ export function advanceRevealCursor(
     // 2) Direct 2-to-1 merged match at cursor (`إن الله` <-> `انالله`)
     if (
       cursor + 1 < totalWords &&
-      matchTwoDisplayTokensToOneSpoken(expectedWords[cursor], expectedWords[cursor + 1], spoken[sIdx])
+      matchTwoDisplayTokensToOneSpoken(expectedWords[cursor], expectedWords[cursor + 1], tokens[sIdx])
     ) {
       newlyMatchedIndices.push(expectedWords[cursor].index, expectedWords[cursor + 1].index);
       cursor += 2;
@@ -1036,19 +1069,18 @@ export function advanceRevealCursor(
       continue;
     }
 
-    // 3) 3-word lookahead anti-stuck window:
-    // If learner clearly matches 2 consecutive upcoming words (OR the very last word), skip past cursor cleanly
+    // 3) 3-word lookahead anti-stall window:
+    // If learner skips/mispronounces 1 word and matches upcoming word(s), skip cleanly
     let jumped = false;
     const lookLimit = Math.min(totalWords, cursor + 4);
     for (let ahead = cursor + 1; ahead < lookLimit; ahead += 1) {
-      const aheadConsumed = matchDisplayTokenAt(expectedWords[ahead], spoken, sIdx);
+      const aheadConsumed = matchDisplayTokenAt(expectedWords[ahead], tokens, sIdx);
       if (aheadConsumed > 0) {
         const isFinalWord = ahead === totalWords - 1;
         const hasConsecutiveNext =
           ahead + 1 < totalWords &&
-          sIdx + aheadConsumed < spoken.length &&
-          matchDisplayTokenAt(expectedWords[ahead + 1], spoken, sIdx + aheadConsumed) > 0;
-        // Also allow single-ahead jump when only 1 word skipped (preserves smooth flow on hiccups)
+          sIdx + aheadConsumed < tokens.length &&
+          matchDisplayTokenAt(expectedWords[ahead + 1], tokens, sIdx + aheadConsumed) > 0;
         if (ahead === cursor + 1 || isFinalWord || hasConsecutiveNext) {
           for (let k = cursor; k < ahead; k += 1) {
             skippedIndices.push(expectedWords[k].index);
@@ -1074,6 +1106,149 @@ export function advanceRevealCursor(
     completed: cursor >= totalWords,
     nextSpokenOffset: sIdx,
   };
+}
+
+/**
+ * Idempotent streaming transcript aligner for live SpeechRecognition `interimResults`.
+ * Avoids burned/stale numeric `consumedSpokenOffset` bugs:
+ * - On rolling growing transcripts (`"قل"` -> `"قل عود"` -> `"قل اعوذ برب الناس ملك الناس"`),
+ *   re-aligns cleanly from `turnStartCursor` so in-place interim corrections NEVER drop words!
+ * - On fresh segment resets (e.g., `"قل"` finalized, then new utterance `"اعوذ"` arrives alone),
+ *   detects direct match at `currentCursor` (without matching `turnStartCursor`) and smoothly
+ *   re-anchors `nextTurnStartCursor = currentCursor` with zero skipped words!
+ * - Guards against a single-word echo re-emit of the just-revealed word (`expected[currentCursor - 1]`,
+ *   such as `"الناس"` in 114:1) jumping prematurely to `"الناس"` in 114:2.
+ */
+export function resolveProgressiveTranscriptAlignment(
+  expectedWords: DisplayWordToken[],
+  turnStartCursor: number,
+  currentCursor: number,
+  alternatives: readonly string[]
+): ProgressiveAlignmentResult {
+  const totalWords = expectedWords.length;
+  const safeTurnStart = Math.max(0, Math.min(totalWords, Math.min(turnStartCursor, currentCursor)));
+  const safeCurrent = Math.max(safeTurnStart, Math.min(totalWords, currentCursor));
+
+  if (safeCurrent >= totalWords) {
+    return {
+      nextCursor: totalWords,
+      nextTurnStartCursor: totalWords,
+      newlyMatchedIndices: [],
+      skippedIndices: [],
+      completed: true,
+      nextSpokenOffset: 0,
+      matchedTranscript: '',
+      spokenTokens: [],
+    };
+  }
+
+  const candidates = alternatives.filter((a) => typeof a === 'string' && a.trim().length > 0);
+  if (candidates.length === 0) {
+    return {
+      nextCursor: safeCurrent,
+      nextTurnStartCursor: safeTurnStart,
+      newlyMatchedIndices: [],
+      skippedIndices: [],
+      completed: false,
+      nextSpokenOffset: 0,
+      matchedTranscript: '',
+      spokenTokens: [],
+    };
+  }
+
+  const evaluateCandidate = (transcript: string): ProgressiveAlignmentResult => {
+    const spoken = tokenizeQuranText(transcript);
+    if (spoken.length === 0) {
+      return {
+        nextCursor: safeCurrent,
+        nextTurnStartCursor: safeTurnStart,
+        newlyMatchedIndices: [],
+        skippedIndices: [],
+        completed: false,
+        nextSpokenOffset: 0,
+        matchedTranscript: transcript,
+        spokenTokens: [],
+      };
+    }
+
+    // If learner has already progressed beyond turnStartCursor, check whether this transcript
+    // is a rolling continuation from turnStartCursor OR a brand-new segment starting at currentCursor.
+    if (safeCurrent > safeTurnStart) {
+      const startsAtTurnStart = matchDisplayTokenAt(expectedWords[safeTurnStart], spoken, 0) > 0;
+      if (!startsAtTurnStart) {
+        // Guard against stray single-word re-emit of the previously revealed word (e.g. `الناس` from ayah 1)
+        if (
+          spoken.length === 1 &&
+          safeCurrent > 0 &&
+          matchDisplayTokenAt(expectedWords[safeCurrent - 1], spoken, 0) > 0 &&
+          matchDisplayTokenAt(expectedWords[safeCurrent], spoken, 0) === 0
+        ) {
+          return {
+            nextCursor: safeCurrent,
+            nextTurnStartCursor: safeTurnStart,
+            newlyMatchedIndices: [],
+            skippedIndices: [],
+            completed: false,
+            nextSpokenOffset: spoken.length,
+            matchedTranscript: transcript,
+            spokenTokens: spoken,
+          };
+        }
+
+        // Fresh segment starting cleanly at currentCursor (direct match, zero skips)
+        if (matchDisplayTokenAt(expectedWords[safeCurrent], spoken, 0) > 0) {
+          const freshRes = matchProgressiveWords(expectedWords, safeCurrent, spoken, 0);
+          return {
+            ...freshRes,
+            nextTurnStartCursor: safeCurrent,
+            matchedTranscript: transcript,
+            spokenTokens: spoken,
+          };
+        }
+      }
+    }
+
+    // Default: idempotent full-phrase alignment from turnStartCursor
+    const res = matchProgressiveWords(expectedWords, safeTurnStart, spoken, 0);
+    return {
+      ...res,
+      nextTurnStartCursor: safeTurnStart,
+      matchedTranscript: transcript,
+      spokenTokens: spoken,
+    };
+  };
+
+  let best = evaluateCandidate(candidates[0]);
+  for (let k = 1; k < candidates.length; k += 1) {
+    const res = evaluateCandidate(candidates[k]);
+    const better =
+      (res.completed && !best.completed) ||
+      (res.completed === best.completed && res.newlyMatchedIndices.length > best.newlyMatchedIndices.length) ||
+      (res.completed === best.completed &&
+        res.newlyMatchedIndices.length === best.newlyMatchedIndices.length &&
+        res.skippedIndices.length < best.skippedIndices.length) ||
+      (res.completed === best.completed &&
+        res.newlyMatchedIndices.length === best.newlyMatchedIndices.length &&
+        res.skippedIndices.length === best.skippedIndices.length &&
+        res.nextCursor > best.nextCursor);
+    if (better) best = res;
+  }
+
+  return best;
+}
+
+/**
+ * Streaming word-pointer matcher for Blank-Page Voice Reveal Mode.
+ * Delegates cleanly to the pure idempotent matchProgressiveWords engine.
+ */
+export function advanceRevealCursor(
+  expectedWords: DisplayWordToken[],
+  transcript: string,
+  currentCursor: number,
+  consumedSpokenOffset = 0
+): RevealAdvanceResult & {nextSpokenOffset: number} {
+  const spoken = tokenizeQuranText(transcript);
+  return matchProgressiveWords(expectedWords, currentCursor, spoken, consumedSpokenOffset);
 }
 
 /**

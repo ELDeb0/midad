@@ -7,7 +7,10 @@ import {
   evaluateAyahAlternatives,
   evaluateAyahRecitation,
   getFirstLetterHint,
+  matchProgressiveWords,
+  normalizeArabicWord,
   normalizeQuranWord,
+  resolveProgressiveTranscriptAlignment,
   tokenizeQuranText,
   wordsMatch,
 } from './arabicMatcher';
@@ -222,9 +225,119 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
     assert.ok(wrong.missedPhraseAr?.includes('ٱلْعَـٰلَمِينَ'));
   });
 
-  it('strips extended Arabic-A marks, zero-width spaces, and Arabic-Indic digits', () => {
+  it('strips extended Arabic-A marks, zero-width spaces, BiDi isolates, and Arabic-Indic digits', () => {
     assert.equal(normalizeQuranWord('ٱلْحَمْدُ\u200B\u08E4١٢'), 'الحمد');
+    assert.equal(normalizeArabicWord('ا\u0654\u064eعُوذُ\u2066\u2069\uFEFF'), 'اعوذ');
     assert.equal(wordsMatch('بِسْمِ\u200B\u08D6', 'بسم'), true);
+  });
+
+  it('reveals 6/17 words for Surah An-Nas 114:1-5 screenshot regression (cursor -> إِلَٰهِ)', () => {
+    const anNas1to5 = buildDisplayWordTokens(
+      'قُلْ أَعُوذُ بِرَبِّ ٱلنَّاسِ مَلِكِ ٱلنَّاسِ إِلَـٰهِ ٱلنَّاسِ مِن شَرِّ ٱلْوَسْوَاسِ ٱلْخَنَّاسِ ٱلَّذِى يُوَسْوِسُ فِى صُدُورِ ٱلنَّاسِ'
+    );
+    assert.equal(anNas1to5.length, 17);
+
+    // 1) Exact screenshot regression: 6/17 revealed, cursor at index 6 (إِلَـٰهِ)
+    const spoken6 = tokenizeQuranText('قل اعوذ برب الناس ملك الناس');
+    const r6 = matchProgressiveWords(anNas1to5, 0, spoken6);
+    assert.deepEqual(r6.newlyMatchedIndices, [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual(r6.skippedIndices, []);
+    assert.equal(r6.nextCursor, 6);
+    assert.equal(anNas1to5[r6.nextCursor].raw, 'إِلَـٰهِ');
+
+    // 2) Full Surah 114:1-5 -> 17/17 completed
+    const spoken17 = tokenizeQuranText(
+      'قل اعوذ برب الناس ملك الناس اله الناس من شر الوسواس الخناس الذي يوسوس في صدور الناس'
+    );
+    const r17 = matchProgressiveWords(anNas1to5, 0, spoken17);
+    assert.equal(r17.newlyMatchedIndices.length, 17);
+    assert.equal(r17.nextCursor, 17);
+    assert.equal(r17.completed, true);
+
+    // 3) Repeated word safety: saying 114:1 once stops at 4/17 (never jumps to ayah 2/3/5)
+    const r4 = matchProgressiveWords(anNas1to5, 0, tokenizeQuranText('قل اعوذ برب الناس'));
+    assert.equal(r4.newlyMatchedIndices.length, 4);
+    assert.equal(r4.nextCursor, 4);
+    assert.equal(anNas1to5[r4.nextCursor].raw, 'مَلِكِ');
+
+    // 4) Idempotency & interim typo recovery ("قل عود" revised in-place to "قل اعوذ برب الناس ملك الناس")
+    let turnStart = 0;
+    let cursor = 0;
+    const revealed = new Set<number>();
+    const stream = ['قل', 'قل عود', 'قل اعوذ برب الناس ملك الناس'];
+    for (const chunk of stream) {
+      const a = resolveProgressiveTranscriptAlignment(anNas1to5, turnStart, cursor, [chunk]);
+      turnStart = a.nextTurnStartCursor;
+      for (const idx of a.newlyMatchedIndices) revealed.add(idx);
+      cursor = Math.max(cursor, a.nextCursor);
+    }
+    assert.equal(revealed.size, 6);
+    assert.equal(cursor, 6);
+
+    // 5) Fresh single-word segment streaming ("قل", "اعوذ", "برب", "الناس", "ملك", "الناس")
+    turnStart = 0;
+    cursor = 0;
+    revealed.clear();
+    for (const word of ['قل', 'اعوذ', 'برب', 'الناس', 'ملك', 'الناس']) {
+      const a = resolveProgressiveTranscriptAlignment(anNas1to5, turnStart, cursor, [word]);
+      turnStart = a.nextTurnStartCursor;
+      for (const idx of a.newlyMatchedIndices) revealed.add(idx);
+      cursor = Math.max(cursor, a.nextCursor);
+    }
+    assert.equal(revealed.size, 6);
+    assert.equal(cursor, 6);
+
+    // 6) Anti-stall: wrong word at #2 still reveals 5 words cleanly
+    const antiStall = matchProgressiveWords(
+      anNas1to5,
+      0,
+      tokenizeQuranText('قل كلمةخاطئة برب الناس ملك الناس')
+    );
+    assert.deepEqual(antiStall.newlyMatchedIndices, [0, 2, 3, 4, 5]);
+    assert.deepEqual(antiStall.skippedIndices, [1]);
+    assert.equal(antiStall.nextCursor, 6);
+
+    // 7) Stray echo of ayah 1 "الناس" after 4/17 MUST NOT jump to ayah 2 "الناس"
+    const strayEcho = resolveProgressiveTranscriptAlignment(anNas1to5, 0, 4, ['الناس']);
+    assert.deepEqual(strayEcho.newlyMatchedIndices, []);
+    assert.equal(strayEcho.nextCursor, 4);
+  });
+
+  it('aligns Al-Fatihah 1:1-7, Al-Ikhlas 112:1-4, and Ayah Al-Kursi 2:255 opening cleanly', () => {
+    const fatihah = buildDisplayWordTokens(
+      'بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ مَـٰلِكِ يَوْمِ ٱلدِّينِ إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ ٱهْدِنَا ٱلصِّرَٰطَ ٱلْمُسْتَقِيمَ صِرَٰطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ ٱلْمَغْضُوبِ عَلَيْهِمْ وَلَا ٱلضَّآلِّينَ'
+    );
+    const fRes = matchProgressiveWords(
+      fatihah,
+      0,
+      tokenizeQuranText(
+        'بسم الله الرحمن الرحيم الحمد لله رب العالمين الرحمن الرحيم مالك يوم الدين اياك نعبد واياك نستعين اهدنا الصراط المستقيم صراط الذين انعمت عليهم غير المغضوب عليهم ولا الضالين'
+      )
+    );
+    assert.equal(fRes.completed, true);
+    assert.equal(fRes.newlyMatchedIndices.length, 29);
+
+    const ikhlas = buildDisplayWordTokens(
+      'قُلْ هُوَ ٱللَّهُ أَحَدٌ ٱللَّهُ ٱلصَّمَدُ لَمْ يَلِدْ وَلَمْ يُولَدْ وَلَمْ يَكُن لَّهُۥ كُفُوًا أَحَدٌۢ'
+    );
+    const iRes = matchProgressiveWords(
+      ikhlas,
+      0,
+      tokenizeQuranText('قل هو الله احد الله الصمد لم يلد ولم يولد ولم يكن له كفوا احد')
+    );
+    assert.equal(iRes.completed, true);
+    assert.equal(iRes.newlyMatchedIndices.length, 15);
+
+    const kursi = buildDisplayWordTokens(
+      'ٱللَّهُ لَآ إِلَـٰهَ إِلَّا هُوَ ٱلْحَىُّ ٱلْقَيُّومُ ۚ لَا تَأْخُذُهُۥ سِنَةٌ وَلَا نَوْمٌ'
+    );
+    const kRes = matchProgressiveWords(
+      kursi,
+      0,
+      tokenizeQuranText('الله لا اله الا هو الحي القيوم')
+    );
+    assert.equal(kRes.newlyMatchedIndices.length, 7);
+    assert.equal(kRes.nextCursor, 7);
   });
 });
 

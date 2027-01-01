@@ -22,6 +22,8 @@ import {
   buildDisplayWordTokens,
   evaluateAyahAlternatives,
   getFirstLetterHint,
+  normalizeArabicWord,
+  tokenizeQuranText,
   type WordDiffItem,
 } from '../../../services/arabicMatcher';
 import {
@@ -1525,18 +1527,59 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
                 className={`transition-transform ${showHeardDebug ? 'rotate-180' : ''}`}
               />
             </button>
-            {showHeardDebug && (
-              <div className="mt-1.5 rounded-xl border border-hairline bg-canvas px-3.5 py-2.5 text-right text-[11px] space-y-1">
-                <p className="text-ink-secondary">
-                  <span className="text-ink-muted">المسموع: </span>
-                  <span>{lastHeardText || 'لم يُلتقط نص بعد'}</span>
-                </p>
-                <p className="text-ink-secondary line-clamp-2">
-                  <span className="text-ink-muted">المتوقع: </span>
-                  <span>{activePhraseText}</span>
-                </p>
-              </div>
-            )}
+            {showHeardDebug && (() => {
+              const rawHeard = engineSnap?.combinedTranscript || lastHeardText || '';
+              const normHeardTokens = tokenizeQuranText(rawHeard);
+              const expectedTokens = buildDisplayWordTokens(activePhraseText);
+              const firstMissing = lastWordDiff?.find(
+                (d) => d.status === 'missed' || d.status === 'mismatch'
+              );
+              const targetWordRaw = firstMissing?.expected ?? expectedTokens[0]?.raw ?? '—';
+              const targetWordNorm =
+                targetWordRaw !== '—' ? normalizeArabicWord(targetWordRaw) : '—';
+              const totalCount = liveTotalWords || expectedTokens.length;
+              const isMatched =
+                currentState === 'feedback_correct' ||
+                (totalCount > 0 && liveMatchedWords >= totalCount);
+              return (
+                <div className="mt-1.5 rounded-xl border border-hairline bg-canvas px-3.5 py-2.5 text-right text-[11px] space-y-1.5 leading-relaxed">
+                  <p className="text-ink-secondary">
+                    <span className="text-ink-muted">المتوقع الآن: </span>
+                    <span className="font-quran text-sm text-ink">{targetWordRaw}</span>
+                    {targetWordNorm !== '—' && (
+                      <>
+                        <span className="text-ink-muted"> ← </span>
+                        <span className="text-accent">{targetWordNorm}</span>
+                      </>
+                    )}
+                  </p>
+                  <p className="text-ink-secondary">
+                    <span className="text-ink-muted">المسموع (آخر كلمات): </span>
+                    <span className="text-ink">{rawHeard || 'لم يُلتقط نص بعد'}</span>
+                    {normHeardTokens.length > 0 && (
+                      <span className="block text-ink-muted mt-0.5">
+                        [{normHeardTokens.slice(-8).join('، ')}]
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-ink-secondary">
+                    <span className="text-ink-muted">نتيجة التطابق: </span>
+                    <span
+                      className={
+                        isMatched ? 'text-[#5DA396] font-medium' : 'text-[#C97B63] font-medium'
+                      }
+                    >
+                      {isMatched ? 'مطابق' : 'غير مطابق'}
+                    </span>
+                    <span className="text-ink-muted tabular-nums">
+                      {' '}
+                      ({formatMushafNumber(liveMatchedWords, useArabicIndic)} /{' '}
+                      {formatMushafNumber(totalCount, useArabicIndic)} كلمة)
+                    </span>
+                  </p>
+                </div>
+              );
+            })()}
           </div>
         )}
 

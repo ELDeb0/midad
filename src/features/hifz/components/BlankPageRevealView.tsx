@@ -17,9 +17,11 @@ import {
 import {getPageMeta} from '../../../data/pageMeta';
 import {audioEngine, quranRepository} from '../../../services';
 import {
-  advanceRevealCursorAlternatives,
   buildDisplayWordTokens,
   getFirstLetterHint,
+  normalizeArabicWord,
+  resolveProgressiveTranscriptAlignment,
+  tokenizeQuranText,
   type DisplayWordToken,
 } from '../../../services/arabicMatcher';
 import {
@@ -94,6 +96,11 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
   const [selfRevealedCount, setSelfRevealedCount] = useState(0);
   const [helpCount, setHelpCount] = useState(0);
   const [lastHeardText, setLastHeardText] = useState('');
+  const [lastMatchSummary, setLastMatchSummary] = useState<{
+    matched: boolean;
+    matchedCount: number;
+    tokens: string[];
+  } | null>(null);
   const [showHeardDebug, setShowHeardDebug] = useState(false);
   const ayahHelpCountsRef = useRef<Record<string, number>>({});
   const [sessionActive, setSessionActive] = useState(false);
@@ -116,7 +123,10 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
   }, []);
 
   const cursorRef = useRef(0);
-  const spokenOffsetRef = useRef(0);
+  const turnStartCursorRef = useRef(0);
+  const revealedRef = useRef<Set<number>>(new Set());
+  const skippedRef = useRef<Set<number>>(new Set());
+  const selfRevealedCountRef = useRef(0);
   const flatTokensRef = useRef<DisplayWordToken[]>([]);
   const flatSlotsRef = useRef<FlatWordSlot[]>([]);
   const sessionActiveRef = useRef(false);
@@ -170,17 +180,22 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
       let firstHidden = 0;
       while (initialRevealed.has(firstHidden) && firstHidden < g) firstHidden += 1;
 
+      revealedRef.current = initialRevealed;
+      skippedRef.current = new Set();
+      cursorRef.current = firstHidden;
+      turnStartCursorRef.current = firstHidden;
+      selfRevealedCountRef.current = 0;
+
       setRevealedSet(initialRevealed);
       setAssistedSet(new Set());
       setHintedSet(new Set());
       setSkippedSet(new Set());
       setTempRevealedAyahs(new Set());
       setWordCursor(firstHidden);
-      cursorRef.current = firstHidden;
-      spokenOffsetRef.current = 0;
       setSelfRevealedCount(0);
       setHelpCount(0);
       setLastHeardText('');
+      setLastMatchSummary(null);
       ayahHelpCountsRef.current = {};
       setRangeComplete(false);
       engineRef.current?.resetTranscript();
@@ -250,40 +265,63 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
 
       const alts =
         alternatives && alternatives.length > 0 ? alternatives : [combinedTranscript];
-      const advance = advanceRevealCursorAlternatives(
+      const alignment = resolveProgressiveTranscriptAlignment(
         tokens,
-        alts,
+        turnStartCursorRef.current,
         cursorRef.current,
-        spokenOffsetRef.current
+        alts
       );
 
-      spokenOffsetRef.current = advance.nextSpokenOffset;
+      // Keep turnStartCursor synced when SpeechRecognition starts a fresh segment
+      turnStartCursorRef.current = alignment.nextTurnStartCursor;
 
-      if (advance.newlyMatchedIndices.length > 0 || advance.skippedIndices.length > 0) {
-        setRevealedSet((prev) => {
-          const next = new Set(prev);
-          for (const idx of advance.newlyMatchedIndices) next.add(idx);
-          let nextCur = advance.nextCursor;
-          while (next.has(nextCur) && nextCur < tokens.length) nextCur += 1;
-          cursorRef.current = nextCur;
-          setWordCursor(nextCur);
-          return next;
-        });
-
-        if (advance.newlyMatchedIndices.length > 0) {
-          setSelfRevealedCount((c) => c + advance.newlyMatchedIndices.length);
+      // Track newly revealed / skipped indices monotonically without shrinking revealed words
+      const newlyAdded: number[] = [];
+      for (const idx of alignment.newlyMatchedIndices) {
+        if (!revealedRef.current.has(idx)) {
+          newlyAdded.push(idx);
         }
-        if (advance.newlyMatchedIndices.length > 0 || advance.skippedIndices.length > 0) {
-          setSkippedSet((prev) => {
-            const next = new Set(prev);
-            for (const idx of advance.newlyMatchedIndices) next.delete(idx);
-            for (const idx of advance.skippedIndices) next.add(idx);
-            return next;
-          });
+      }
+      const newlySkipped: number[] = [];
+      for (const idx of alignment.skippedIndices) {
+        if (!revealedRef.current.has(idx) && !skippedRef.current.has(idx)) {
+          newlySkipped.push(idx);
+        }
+      }
+
+      setLastMatchSummary({
+        matched: alignment.newlyMatchedIndices.length > 0,
+        matchedCount: alignment.newlyMatchedIndices.length,
+        tokens: alignment.spokenTokens,
+      });
+
+      if (newlyAdded.length > 0 || newlySkipped.length > 0 || alignment.nextCursor > cursorRef.current) {
+        const nextRevealed = new Set(revealedRef.current);
+        for (const idx of newlyAdded) nextRevealed.add(idx);
+
+        const nextSkipped = new Set(skippedRef.current);
+        for (const idx of alignment.newlyMatchedIndices) nextSkipped.delete(idx);
+        for (const idx of newlySkipped) nextSkipped.add(idx);
+
+        // Advance cursor synchronously past any revealed or newly skipped slots
+        let nextCur = Math.max(cursorRef.current, alignment.nextCursor);
+        while (nextRevealed.has(nextCur) && nextCur < tokens.length) nextCur += 1;
+
+        revealedRef.current = nextRevealed;
+        skippedRef.current = nextSkipped;
+        cursorRef.current = nextCur;
+
+        if (newlyAdded.length > 0) {
+          selfRevealedCountRef.current += newlyAdded.length;
+          setSelfRevealedCount(selfRevealedCountRef.current);
         }
 
-        if (advance.skippedIndices.length > 0) setAnnouncement('انتبه لكلمة هنا');
-        if (advance.completed || cursorRef.current >= tokens.length) {
+        setRevealedSet(nextRevealed);
+        setSkippedSet(nextSkipped);
+        setWordCursor(nextCur);
+
+        if (newlySkipped.length > 0) setAnnouncement('انتبه لكلمة هنا');
+        if (alignment.completed || nextCur >= tokens.length) {
           markRangeFinished();
         }
       }
@@ -302,12 +340,12 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
       },
       onListeningTimeout: () => {
         if (sessionActiveRef.current && cursorRef.current < flatTokensRef.current.length) {
+          turnStartCursorRef.current = cursorRef.current;
           engine.startListeningAfterEchoBuffer({
             delayMs: 300,
             playReadyChime: false,
             resetTranscript: true,
           });
-          spokenOffsetRef.current = 0;
         }
       },
     });
@@ -359,7 +397,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     if (rangeComplete) resetRevealState(ayahs, prefs.showFirstWordStarter);
     setSessionActive(true);
     sessionActiveRef.current = true;
-    spokenOffsetRef.current = 0;
+    turnStartCursorRef.current = cursorRef.current;
 
     if (manualMode || !isSpeechRecognitionSupported()) {
       engine.setState('listening', 'الوضع اليدوي مفعّل — استعمل أزرار المساعدة');
@@ -377,13 +415,12 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     (ayahKey: string) => {
       const range = ayahWordRanges.get(ayahKey);
       if (!range) return;
-      setRevealedSet((prev) => {
-        const next = new Set(prev);
-        for (let i = range.start; i < range.end; i += 1) {
-          if (!(prefsRef.current.showFirstWordStarter && i === range.start)) next.delete(i);
-        }
-        return next;
-      });
+      const nextRevealed = new Set(revealedRef.current);
+      for (let i = range.start; i < range.end; i += 1) {
+        if (!(prefsRef.current.showFirstWordStarter && i === range.start)) nextRevealed.delete(i);
+      }
+      revealedRef.current = nextRevealed;
+      setRevealedSet(nextRevealed);
       setAssistedSet((prev) => {
         const next = new Set(prev);
         for (let i = range.start; i < range.end; i += 1) next.delete(i);
@@ -394,11 +431,10 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
         for (let i = range.start; i < range.end; i += 1) next.delete(i);
         return next;
       });
-      setSkippedSet((prev) => {
-        const next = new Set(prev);
-        for (let i = range.start; i < range.end; i += 1) next.delete(i);
-        return next;
-      });
+      const nextSkipped = new Set(skippedRef.current);
+      for (let i = range.start; i < range.end; i += 1) nextSkipped.delete(i);
+      skippedRef.current = nextSkipped;
+      setSkippedSet(nextSkipped);
       setTempRevealedAyahs((prev) => {
         const next = new Set(prev);
         next.delete(ayahKey);
@@ -410,9 +446,10 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
           ? range.start + 1
           : range.start;
       cursorRef.current = targetStart;
+      turnStartCursorRef.current = targetStart;
       setWordCursor(targetStart);
-      spokenOffsetRef.current = 0;
       setRangeComplete(false);
+      setLastMatchSummary(null);
       engineRef.current?.resetTranscript();
       setAnnouncement('أُعيد إخفاء الآية للمحاولة من جديد');
     },
@@ -435,26 +472,27 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
   // Allow tapping ANY hidden/stuck word directly on the page to reveal/skip it in 1 tap
   const handleTapHiddenSlot = (slot: FlatWordSlot) => {
     const idx = slot.globalIndex;
-    setRevealedSet((prev) => {
-      const next = new Set(prev);
-      next.add(idx);
-      if (idx === cursorRef.current) {
-        let nextCur = idx + 1;
-        while (next.has(nextCur) && nextCur < flatTokensRef.current.length) nextCur += 1;
-        cursorRef.current = nextCur;
-        setWordCursor(nextCur);
-        if (nextCur >= flatTokensRef.current.length) {
-          window.setTimeout(() => markRangeFinished(), 150);
-        }
+    const nextRevealed = new Set(revealedRef.current);
+    nextRevealed.add(idx);
+    revealedRef.current = nextRevealed;
+    setRevealedSet(nextRevealed);
+
+    const nextSkipped = new Set(skippedRef.current);
+    nextSkipped.delete(idx);
+    skippedRef.current = nextSkipped;
+    setSkippedSet(nextSkipped);
+
+    if (idx === cursorRef.current) {
+      let nextCur = idx + 1;
+      while (nextRevealed.has(nextCur) && nextCur < flatTokensRef.current.length) nextCur += 1;
+      cursorRef.current = nextCur;
+      turnStartCursorRef.current = nextCur;
+      setWordCursor(nextCur);
+      if (nextCur >= flatTokensRef.current.length) {
+        window.setTimeout(() => markRangeFinished(), 150);
       }
-      return next;
-    });
+    }
     setAssistedSet((prev) => new Set(prev).add(idx));
-    setSkippedSet((prev) => {
-      const next = new Set(prev);
-      next.delete(idx);
-      return next;
-    });
     registerAyahHelp(slot.ayahKey);
     void hifzRepository.recordPeek(slot.ayahKey);
     setAnnouncement(`كُشفت الكلمة: ${slot.token.raw}`);
@@ -483,7 +521,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     }
 
     if (wasActive && !manualMode && isSpeechRecognitionSupported()) {
-      spokenOffsetRef.current = 0;
+      turnStartCursorRef.current = cursorRef.current;
       engine.startListeningAfterEchoBuffer({
         delayMs: 400,
         playReadyChime: prefs.smartGuidanceEnabled,
@@ -681,7 +719,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
       </div>
 
       {/* Collapsible "ماذا سمع الميكروفون؟" Strip */}
-      {(lastHeardText || Boolean(engineSnap?.errorMessageAr)) && (
+      {(lastHeardText || engineSnap?.combinedTranscript || Boolean(engineSnap?.errorMessageAr)) && (
         <div className="px-1">
           <button
             type="button"
@@ -696,20 +734,50 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
               className={`transition-transform ${showHeardDebug ? 'rotate-180' : ''}`}
             />
           </button>
-          {showHeardDebug && (
-            <div className="mt-1 rounded-xl border border-hairline bg-sheet px-3.5 py-2.5 text-[11px] space-y-1">
-              <p className="text-ink-secondary">
-                <span className="text-ink-muted">المسموع: </span>
-                <span>{lastHeardText || 'لم يُلتقط نص بعد'}</span>
-              </p>
-              {currentSlot && (
+          {showHeardDebug && (() => {
+            const rawHeard = engineSnap?.combinedTranscript || lastHeardText || '';
+            const normHeardTokens =
+              lastMatchSummary?.tokens.length
+                ? lastMatchSummary.tokens
+                : tokenizeQuranText(rawHeard);
+            const expectedRaw = currentSlot?.token.raw ?? '—';
+            const expectedNorm = currentSlot
+              ? normalizeArabicWord(currentSlot.token.raw) || currentSlot.token.normalized
+              : '—';
+            const isMatched = Boolean(lastMatchSummary?.matched || revealedCount > 0);
+            return (
+              <div className="mt-1 rounded-xl border border-hairline bg-sheet px-3.5 py-2.5 text-[11px] space-y-1.5 leading-relaxed">
+                {currentSlot && (
+                  <p className="text-ink-secondary">
+                    <span className="text-ink-muted">المتوقع الآن: </span>
+                    <span className="font-quran text-sm text-ink">{expectedRaw}</span>
+                    <span className="text-ink-muted"> ← </span>
+                    <span className="text-accent">{expectedNorm}</span>
+                  </p>
+                )}
                 <p className="text-ink-secondary">
-                  <span className="text-ink-muted">الكلمة المنتظرة: </span>
-                  <span>{currentSlot.token.raw}</span>
+                  <span className="text-ink-muted">المسموع (آخر كلمات): </span>
+                  <span className="text-ink">{rawHeard || 'لم يُلتقط نص بعد'}</span>
+                  {normHeardTokens.length > 0 && (
+                    <span className="block text-ink-muted mt-0.5">
+                      [{normHeardTokens.slice(-8).join('، ')}]
+                    </span>
+                  )}
                 </p>
-              )}
-            </div>
-          )}
+                <p className="text-ink-secondary">
+                  <span className="text-ink-muted">نتيجة التطابق: </span>
+                  <span className={isMatched ? 'text-[#5DA396] font-medium' : 'text-[#C97B63] font-medium'}>
+                    {isMatched ? 'مطابق' : 'غير مطابق'}
+                  </span>
+                  <span className="text-ink-muted tabular-nums">
+                    {' '}
+                    ({formatMushafNumber(revealedCount, useArabicIndic)} /{' '}
+                    {formatMushafNumber(totalWords, useArabicIndic)} كلمة)
+                  </span>
+                </p>
+              </div>
+            );
+          })()}
         </div>
       )}
 

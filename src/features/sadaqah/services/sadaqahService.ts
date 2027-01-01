@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
@@ -188,6 +189,15 @@ function writeCachedPublicPool(items: SadaqahPublicMemorial[]): void {
     sessionStorage.setItem(PUBLIC_POOL_CACHE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore quota errors (e.g., if many base64 portraits exceed sessionStorage limit)
+  }
+}
+
+export function invalidatePublicPoolCache(): void {
+  memoryPublicPoolCache = null;
+  try {
+    sessionStorage.removeItem(PUBLIC_POOL_CACHE_KEY);
+  } catch {
+    // Ignore restricted sessionStorage contexts
   }
 }
 
@@ -468,20 +478,97 @@ export async function deleteSadaqahSubmission(docId: string): Promise<void> {
 }
 
 /**
- * Admin-only: fetches pending moderation queue.
+ * Guarded UI capability check matching `firestore.rules` `isAdmin()`.
+ * Real enforcement lives strictly inside `firestore.rules`; this only controls
+ * whether the review navigation entry is shown (never logs permission errors).
  */
-export async function fetchPendingSadaqahSubmissions(): Promise<SadaqahSubmissionRecord[]> {
+export async function isSadaqahAdmin(user: User | null): Promise<boolean> {
+  if (!user) return false;
+
+  try {
+    const tokenResult = await user.getIdTokenResult();
+    if (tokenResult.claims.admin === true) {
+      return true;
+    }
+  } catch {
+    // Continue to env/probe checks cleanly
+  }
+
+  const configuredUid = String(import.meta.env.VITE_ADMIN_UID ?? '').trim();
+  if (configuredUid && user.uid === configuredUid) {
+    return true;
+  }
+
+  // Fallback guarded probe: asks Firestore directly whether this signed-in user
+  // can query `sadaqah_submissions` beyond their own documents.
+  const runtime = getFirebaseRuntime();
+  if (!runtime) return false;
+  try {
+    await getDocs(
+      query(
+        collection(runtime.db, 'sadaqah_submissions'),
+        where('status', '==', 'pending'),
+        limit(1)
+      )
+    );
+    return true;
+  } catch {
+    // Expected `permission-denied` for non-admin accounts — stay completely silent.
+    return false;
+  }
+}
+
+/**
+ * Admin-only: returns exact live count of pending Sadaqah Jariyah submissions.
+ */
+export async function fetchPendingSadaqahCount(): Promise<number> {
+  const runtime = getFirebaseRuntime();
+  if (!runtime || !runtime.auth.currentUser) return 0;
+  const q = query(
+    collection(runtime.db, 'sadaqah_submissions'),
+    where('status', '==', 'pending')
+  );
+  try {
+    const agg = await getCountFromServer(q);
+    return agg.data().count;
+  } catch {
+    try {
+      const snap = await getDocs(query(q, limit(50)));
+      return snap.size;
+    } catch {
+      return 0;
+    }
+  }
+}
+
+/**
+ * Admin-only: fetches submissions filtered by status, sorted client-side
+ * to avoid requiring composite Firestore indexes.
+ */
+export async function fetchSadaqahSubmissionsByStatus(
+  status: SadaqahSubmissionStatus
+): Promise<SadaqahSubmissionRecord[]> {
   const runtime = getFirebaseRuntime();
   if (!runtime || !runtime.auth.currentUser) return [];
   const q = query(
     collection(runtime.db, 'sadaqah_submissions'),
-    where('status', '==', 'pending'),
+    where('status', '==', status),
     limit(50)
   );
   const snap = await getDocs(q);
-  return snap.docs
-    .map(mapSubmissionDoc)
-    .sort((a, b) => a.createdAtMs - b.createdAtMs);
+  const items = snap.docs.map(mapSubmissionDoc);
+  return items.sort((a, b) =>
+    status === 'pending'
+      ? a.createdAtMs - b.createdAtMs
+      : (b.reviewedAtMs ?? b.createdAtMs) - (a.reviewedAtMs ?? a.createdAtMs)
+  );
+}
+
+/**
+ * Admin-only: fetches pending moderation queue.
+ */
+export async function fetchPendingSadaqahSubmissions(): Promise<SadaqahSubmissionRecord[]> {
+  return fetchSadaqahSubmissionsByStatus('pending');
 }
 
 /**
@@ -512,6 +599,7 @@ export async function approveSadaqahSubmission(
     reviewedAt: serverTimestamp(),
   });
   await batch.commit();
+  invalidatePublicPoolCache();
 }
 
 /**
@@ -533,4 +621,20 @@ export async function rejectSadaqahSubmission(
     reviewedAt: serverTimestamp(),
   });
   await batch.commit();
+}
+
+/**
+ * Admin-only: atomically unpublishes a card from `sadaqah_public` AND removes its
+ * submission record cleanly in one batch.
+ */
+export async function unpublishSadaqahSubmission(docId: string): Promise<void> {
+  const runtime = getFirebaseRuntime();
+  if (!runtime || !runtime.auth.currentUser) {
+    throw new SadaqahServiceError('auth', 'غير مصرح بهذا الإجراء.');
+  }
+  const batch = writeBatch(runtime.db);
+  batch.delete(doc(runtime.db, 'sadaqah_public', docId));
+  batch.delete(doc(runtime.db, 'sadaqah_submissions', docId));
+  await batch.commit();
+  invalidatePublicPoolCache();
 }

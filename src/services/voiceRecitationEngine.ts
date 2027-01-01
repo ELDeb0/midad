@@ -97,6 +97,7 @@ export interface VoiceEngineSnapshot {
   interimTranscript: string;
   finalTranscript: string;
   combinedTranscript: string;
+  combinedAlternatives: string[];
   errorCode: string | null;
   errorMessageAr: string | null;
   manualFallbackRequired: boolean;
@@ -110,8 +111,13 @@ export interface VoiceEngineSnapshot {
 
 export interface VoiceEngineCallbacks {
   onStateChange?: (snapshot: VoiceEngineSnapshot) => void;
-  onTranscript?: (combined: string, finalText: string, interimText: string) => void;
-  onListeningTimeout?: (combinedTranscript: string) => void;
+  onTranscript?: (
+    combined: string,
+    finalText: string,
+    interimText: string,
+    alternatives?: string[]
+  ) => void;
+  onListeningTimeout?: (combinedTranscript: string, alternatives?: string[]) => void;
   onSheikhEnded?: (durationMs: number) => void;
 }
 
@@ -216,7 +222,7 @@ function defaultAudioFactory(): AudioHandleLike | null {
 
 let sharedAudioCtx: AudioContext | null = null;
 
-function getAudioContext(): AudioContext | null {
+export function getSharedVoiceAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   if (sharedAudioCtx) {
     if (sharedAudioCtx.state === 'suspended') {
@@ -236,6 +242,10 @@ function getAudioContext(): AudioContext | null {
   } catch {
     return null;
   }
+}
+
+function getAudioContext(): AudioContext | null {
+  return getSharedVoiceAudioContext();
 }
 
 /**
@@ -362,6 +372,8 @@ export class VoiceRecitationEngine {
 
   private recognition: SpeechRecognitionLike | null = null;
   private audio: AudioHandleLike | null = null;
+  private activeSegmentSource: AudioBufferSourceNode | null = null;
+  private activeSegmentGain: GainNode | null = null;
   private sessionToken = 0;
   private attemptToken = 0;
   private timers: Set<number> = new Set();
@@ -371,6 +383,7 @@ export class VoiceRecitationEngine {
   private wantsListening = false;
   private accumulatedFinal = '';
   private committedFinals = new Map<number, string>();
+  private committedAltFinals: Array<Map<number, string>> = [new Map(), new Map(), new Map()];
   private silenceTimerId: number | null = null;
   private maxListenTimerId: number | null = null;
   private onstartWatchdogId: number | null = null;
@@ -399,6 +412,7 @@ export class VoiceRecitationEngine {
       interimTranscript: '',
       finalTranscript: '',
       combinedTranscript: '',
+      combinedAlternatives: [],
       errorCode: null,
       errorMessageAr: null,
       manualFallbackRequired: !isSpeechRecognitionSupported(),
@@ -442,7 +456,13 @@ export class VoiceRecitationEngine {
   resetTranscript(): void {
     this.accumulatedFinal = '';
     this.committedFinals.clear();
-    this.patch({interimTranscript: '', finalTranscript: '', combinedTranscript: ''});
+    this.committedAltFinals = [new Map(), new Map(), new Map()];
+    this.patch({
+      interimTranscript: '',
+      finalTranscript: '',
+      combinedTranscript: '',
+      combinedAlternatives: [],
+    });
   }
 
   /**
@@ -531,6 +551,31 @@ export class VoiceRecitationEngine {
   }
 
   stopAudioImmediate(): void {
+    const seg = this.activeSegmentSource;
+    const gain = this.activeSegmentGain;
+    this.activeSegmentSource = null;
+    this.activeSegmentGain = null;
+    if (seg) {
+      seg.onended = null;
+      try {
+        seg.stop();
+      } catch {
+        // Ignore already stopped
+      }
+      try {
+        seg.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+    if (gain) {
+      try {
+        gain.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+
     const aud = this.audio;
     if (aud) {
       aud.onended = null;
@@ -541,6 +586,90 @@ export class VoiceRecitationEngine {
         // Ignore
       }
     }
+  }
+
+  /**
+   * Plays a precise chunk slice [startSec, endSec] from a decoded AudioBuffer with
+   * gentle 15ms linear fade-in & fade-out right at breath silence boundaries (zero click!).
+   */
+  async playAudioSegment(
+    buffer: AudioBuffer,
+    startSec: number,
+    endSec: number,
+    playbackRate = 1.0,
+    announcementAr = 'استمع إلى المقطع'
+  ): Promise<{completed: boolean; durationMs: number; token: number}> {
+    const token = this.bumpAndClear();
+    const safeStart = Math.max(0, Math.min(buffer.duration - 0.05, startSec));
+    const safeEnd = Math.max(safeStart + 0.05, Math.min(buffer.duration, endSec));
+    const rawDuration = safeEnd - safeStart;
+    const safeRate = Math.max(0.5, Math.min(1.5, playbackRate));
+    const effectiveMs = Math.round((rawDuration * 1000) / safeRate);
+
+    this.patch({
+      state: 'sheikh_reciting',
+      isMicOpen: false,
+      isAudioActive: false,
+      isSpeechActive: false,
+      isMicTesting: false,
+      errorCode: null,
+      errorMessageAr: null,
+      announcementAr,
+    });
+
+    const ctx = getAudioContext();
+    if (!ctx) {
+      return {completed: false, durationMs: 0, token};
+    }
+
+    return new Promise((resolve) => {
+      try {
+        const source = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        source.buffer = buffer;
+        source.playbackRate.value = safeRate;
+
+        const now = ctx.currentTime;
+        const playDur = rawDuration / safeRate;
+        const fadeSec = Math.min(0.015, playDur * 0.15);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(1.0, now + fadeSec);
+        gain.gain.setValueAtTime(1.0, Math.max(now + fadeSec, now + playDur - fadeSec));
+        gain.gain.linearRampToValueAtTime(0.0001, now + playDur);
+
+        source.connect(gain);
+        gain.connect(ctx.destination);
+
+        this.activeSegmentSource = source;
+        this.activeSegmentGain = gain;
+
+        let settled = false;
+        const finish = (completed: boolean) => {
+          if (settled) return;
+          settled = true;
+          source.onended = null;
+          if (this.activeSegmentSource === source) this.activeSegmentSource = null;
+          if (this.activeSegmentGain === gain) this.activeSegmentGain = null;
+          try {
+            source.disconnect();
+            gain.disconnect();
+          } catch {
+            // Ignore
+          }
+          if (completed && this.sessionToken === token) {
+            this.patch({lastDurationMs: effectiveMs});
+            this.callbacks.onSheikhEnded?.(effectiveMs);
+          }
+          resolve({completed: completed && this.sessionToken === token, durationMs: effectiveMs, token});
+        };
+
+        source.onended = () => finish(true);
+        source.start(now, safeStart, rawDuration);
+      } catch {
+        resolve({completed: false, durationMs: 0, token});
+      }
+    });
   }
 
   /**
@@ -676,7 +805,13 @@ export class VoiceRecitationEngine {
     if (opts.resetTranscript !== false) {
       this.accumulatedFinal = '';
       this.committedFinals.clear();
-      this.patch({interimTranscript: '', finalTranscript: '', combinedTranscript: ''});
+      this.committedAltFinals = [new Map(), new Map(), new Map()];
+      this.patch({
+        interimTranscript: '',
+        finalTranscript: '',
+        combinedTranscript: '',
+        combinedAlternatives: [],
+      });
     }
 
     this.patch({
@@ -778,11 +913,12 @@ export class VoiceRecitationEngine {
     this.attemptToken += 1;
     const attempt = this.attemptToken;
     this.committedFinals.clear();
+    this.committedAltFinals = [new Map(), new Map(), new Map()];
     this.recognition = rec;
     rec.lang = activeLocale;
     rec.continuous = true;
     rec.interimResults = true;
-    rec.maxAlternatives = 1;
+    rec.maxAlternatives = 3;
 
     const isStale = () => this.sessionToken !== token || this.attemptToken !== attempt;
 
@@ -800,13 +936,14 @@ export class VoiceRecitationEngine {
     const fireListeningTimeout = () => {
       if (isStale() || !this.wantsListening) return;
       const transcript = this.snapshot.combinedTranscript;
+      const alts = this.snapshot.combinedAlternatives;
       this.stopMicImmediate();
       if (isMicTest) {
         this.patch({state: 'idle', isMicOpen: false, isMicTesting: false});
         return;
       }
       this.patch({state: 'evaluating', isMicOpen: false});
-      this.callbacks.onListeningTimeout?.(transcript);
+      this.callbacks.onListeningTimeout?.(transcript, alts);
     };
 
     const armSilenceTimer = () => {
@@ -927,43 +1064,60 @@ export class VoiceRecitationEngine {
       if (isStale() || !this.wantsListening) return;
 
       const startIdx = Math.max(0, Number.isFinite(event.resultIndex) ? event.resultIndex : 0);
-      let interim = '';
+      const interimAlts: string[] = ['', '', ''];
 
       // Android Chrome duplicate transcript fix:
-      // process newly finalized segments strictly from event.resultIndex onward
+      // process newly finalized segments strictly from event.resultIndex onward,
+      // while collecting up to 3 SpeechRecognition alternatives per result!
       for (let i = startIdx; i < event.results.length; i += 1) {
         const res = event.results[i];
         if (!res) continue;
-        const text = (res[0]?.transcript ?? '').replace(/\s+/g, ' ').trim();
-        if (!text) continue;
-        if (res.isFinal) {
-          this.committedFinals.set(i, text);
-        } else {
-          interim = mergeOverlappingTranscript(interim, text);
+        const altCount = Math.min(3, Math.max(1, res.length || 1));
+        for (let a = 0; a < altCount; a += 1) {
+          const text = (res[a]?.transcript ?? '').replace(/\s+/g, ' ').trim();
+          if (!text) continue;
+          if (res.isFinal) {
+            if (a === 0) this.committedFinals.set(i, text);
+            this.committedAltFinals[a].set(i, text);
+          } else {
+            interimAlts[a] = mergeOverlappingTranscript(interimAlts[a], text);
+          }
         }
       }
 
-      // Build ordered session final string collapsing any overlapping chunks
-      const orderedKeys = Array.from(this.committedFinals.keys()).sort((a, b) => a - b);
-      let sessionFinal = '';
-      for (const k of orderedKeys) {
-        const seg = this.committedFinals.get(k);
-        if (seg) {
-          sessionFinal = mergeOverlappingTranscript(sessionFinal, seg);
+      const buildFinalForAlt = (map: Map<number, string>): string => {
+        const keys = Array.from(map.keys()).sort((a, b) => a - b);
+        let segFinal = '';
+        for (const k of keys) {
+          const seg = map.get(k);
+          if (seg) segFinal = mergeOverlappingTranscript(segFinal, seg);
         }
-      }
+        return mergeOverlappingTranscript(this.accumulatedFinal, segFinal);
+      };
 
-      const cleanFinal = mergeOverlappingTranscript(this.accumulatedFinal, sessionFinal);
-      const cleanInterim = interim.replace(/\s+/g, ' ').trim();
+      const cleanFinal = buildFinalForAlt(this.committedFinals);
+      const cleanInterim = interimAlts[0].replace(/\s+/g, ' ').trim();
       const combined = mergeOverlappingTranscript(cleanFinal, cleanInterim);
+
+      const altSet = new Set<string>();
+      if (combined) altSet.add(combined);
+      for (let a = 0; a < 3; a += 1) {
+        const fMap = this.committedAltFinals[a].size > 0 ? this.committedAltFinals[a] : this.committedFinals;
+        const fText = buildFinalForAlt(fMap);
+        const iText = (interimAlts[a] || interimAlts[0] || '').replace(/\s+/g, ' ').trim();
+        const merged = mergeOverlappingTranscript(fText, iText);
+        if (merged) altSet.add(merged);
+      }
+      const combinedAlternatives = Array.from(altSet).slice(0, 3);
 
       this.patch({
         finalTranscript: cleanFinal,
         interimTranscript: cleanInterim,
         combinedTranscript: combined,
+        combinedAlternatives,
       });
       if (!isMicTest) {
-        this.callbacks.onTranscript?.(combined, cleanFinal, cleanInterim);
+        this.callbacks.onTranscript?.(combined, cleanFinal, cleanInterim, combinedAlternatives);
       }
       armSilenceTimer();
     };
@@ -1017,6 +1171,7 @@ export class VoiceRecitationEngine {
       // Preserve prior final text cleanly across Chrome's automatic idle cutoff
       this.accumulatedFinal = this.snapshot.finalTranscript;
       this.committedFinals.clear();
+      this.committedAltFinals = [new Map(), new Map(), new Map()];
 
       if (this.restartCount >= MAX_AUTO_RESTARTS) {
         this.wantsListening = false;
@@ -1026,8 +1181,9 @@ export class VoiceRecitationEngine {
           return;
         }
         const transcript = this.snapshot.combinedTranscript;
+        const alts = this.snapshot.combinedAlternatives;
         this.patch({state: 'evaluating'});
-        this.callbacks.onListeningTimeout?.(transcript);
+        this.callbacks.onListeningTimeout?.(transcript, alts);
         return;
       }
 
@@ -1079,11 +1235,12 @@ export class VoiceRecitationEngine {
   /**
    * Manually concludes the current listening turn and returns the captured transcript.
    */
-  finishListeningTurn(): string {
+  finishListeningTurn(): {transcript: string; alternatives: string[]} {
     const transcript = this.snapshot.combinedTranscript;
+    const alternatives = this.snapshot.combinedAlternatives;
     this.stopMicImmediate();
     this.patch({state: 'evaluating', isMicOpen: false});
-    return transcript;
+    return {transcript, alternatives};
   }
 
   pause(): void {
@@ -1117,6 +1274,7 @@ export class VoiceRecitationEngine {
     this.bumpAndClear();
     this.accumulatedFinal = '';
     this.committedFinals.clear();
+    this.committedAltFinals = [new Map(), new Map(), new Map()];
     this.patch({
       state: 'idle',
       isMicOpen: false,
@@ -1126,6 +1284,7 @@ export class VoiceRecitationEngine {
       interimTranscript: '',
       finalTranscript: '',
       combinedTranscript: '',
+      combinedAlternatives: [],
       errorCode: null,
       errorMessageAr: null,
       announcementAr: '',

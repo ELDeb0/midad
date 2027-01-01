@@ -1,6 +1,7 @@
-import React from 'react';
+import React, {useEffect, useState} from 'react';
 import {
   ChevronLeft,
+  ClipboardCheck,
   Compass,
   Download,
   HardDrive,
@@ -17,7 +18,12 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import {useAuth} from '../../features/account';
+import {
+  fetchPendingSadaqahCount,
+  isSadaqahAdmin,
+} from '../../features/sadaqah/services/sadaqahService';
 import type {ParsedRoute} from '../../router/midadRouter';
+import {toArabicIndicDigits} from '../../utils/bidi';
 
 interface MoreHubViewProps {
   onNavigate: (route: ParsedRoute) => void;
@@ -144,12 +150,45 @@ const GROUPS: readonly {
   },
 ];
 
+function formatPendingBadgeAr(count: number): string {
+  if (count <= 0) return 'لا طلبات معلّقة';
+  if (count === 1) return 'طلب واحد بانتظار المراجعة';
+  if (count === 2) return 'طلبان بانتظار المراجعة';
+  if (count <= 10) return `${toArabicIndicDigits(count)} طلبات بانتظار المراجعة`;
+  return `${toArabicIndicDigits(count)} طلباً بانتظار المراجعة`;
+}
+
 /**
  * Clean grouped iOS/editorial settings-style list for "المزيد"
  * (strictly a single-column readable list with 1-line explanations — NEVER an icon grid).
  */
 export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
-  const {user, profile} = useAuth();
+  const {user, profile, authReady} = useAuth();
+  const [canReviewSadaqah, setCanReviewSadaqah] = useState(false);
+  const [pendingCount, setPendingCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!authReady || !user) {
+      setCanReviewSadaqah(false);
+      setPendingCount(0);
+      return;
+    }
+
+    let cancelled = false;
+    void isSadaqahAdmin(user).then((ok) => {
+      if (cancelled) return;
+      setCanReviewSadaqah(ok);
+      if (ok) {
+        void fetchPendingSadaqahCount().then((cnt) => {
+          if (!cancelled) setPendingCount(cnt);
+        });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
 
   const accountRow: MoreRow = {
     id: 'account',
@@ -159,6 +198,14 @@ export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
       : 'تسجيل الدخول أو إنشاء حساب اختياري لمزامنة فواصلك وملاحظاتك عبر الأجهزة.',
     Icon: UserIcon,
     route: {view: 'account'},
+  };
+
+  const reviewRow: MoreRow = {
+    id: 'sadaqah-review',
+    title: 'مراجعة طلبات الصدقة الجارية',
+    description: 'معاينة البطاقات الجديدة والموافقة عليها أو رفضها بضغطة واحدة.',
+    Icon: ClipboardCheck,
+    route: {view: 'sadaqahReview'},
   };
 
   return (
@@ -174,7 +221,11 @@ export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
 
       {GROUPS.map((group) => {
         const rows =
-          group.heading === 'التطبيق' ? [accountRow, ...group.rows] : group.rows;
+          group.heading === 'التطبيق'
+            ? [accountRow, ...group.rows]
+            : group.heading === 'القرآن والعبادة' && canReviewSadaqah
+              ? [...group.rows, reviewRow]
+              : group.rows;
         return (
           <section key={group.heading} aria-label={group.heading} className="space-y-2.5">
             <h2 className="text-xs font-medium text-ink-muted px-1 tracking-wide">
@@ -193,7 +244,14 @@ export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
                         <Icon size={17} strokeWidth={1.5} />
                       </span>
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-ink leading-snug">{title}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-medium text-ink leading-snug">{title}</p>
+                          {id === 'sadaqah-review' && (
+                            <span className="inline-flex items-center rounded-md border border-[var(--midad-accent)]/40 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
+                              {formatPendingBadgeAr(pendingCount)}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-ink-muted mt-0.5 leading-relaxed line-clamp-2">
                           {description}
                         </p>

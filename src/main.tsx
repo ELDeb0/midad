@@ -22,6 +22,12 @@ if (typeof window !== 'undefined') {
   });
 }
 
+declare global {
+  interface Window {
+    __MIDAD_MOUNTED__?: boolean;
+  }
+}
+
 const rootEl = document.getElementById('root');
 if (rootEl) {
   try {
@@ -30,6 +36,7 @@ if (rootEl) {
         <App />
       </MidadErrorBoundary>
     );
+    window.__MIDAD_MOUNTED__ = true;
   } catch {
     rootEl.innerHTML =
       '<div dir="rtl" style="min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:#111312;color:#EDE6D6;font-family:sans-serif;text-align:center;">' +

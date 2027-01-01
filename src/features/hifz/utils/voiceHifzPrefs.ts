@@ -4,11 +4,22 @@ import type {AyahRecord, ReciterProfile} from '../../../types';
 import type {MatchSensitivity} from '../../../services/arabicMatcher';
 import type {SpeechLocale} from '../../../services/voiceRecitationEngine';
 import {isReciterAyahSynced} from '../../audio/utils/reciterSearch';
+import type {EchoPausePreset} from '../../../services/ayahChunker';
 import {buildHifzPlaybackSchedule} from './hifzLogic';
 
 export type HifzHubTabId = 'echo' | 'reveal' | 'revision' | 'mutashabihat';
 export type HifzRangeKind = 'single' | 'custom' | 'page';
 export type BlankRevealStyle = 'blank' | 'guides';
+
+/**
+ * Sole verified reciter locked for Hifz Echo/Repetition & Lab listening.
+ * Normal Mushaf reader reciters remain completely untouched!
+ */
+export const HUSARY_MUALLIM_RECITER_ID = 'husary-muallim';
+export const HUSARY_MUALLIM_LABEL_AR = 'الشيخ محمود خليل الحصري — المصحف المعلم';
+export const HUSARY_MUALLIM_PRIMARY_BASE = 'https://everyayah.com/data/Husary_Muallim_128kbps/';
+export const HUSARY_MUALLIM_MIRROR_BASE =
+  'https://mirrors.quranicaudio.com/everyayah/Husary_Muallim_128kbps/';
 
 export interface VoiceHifzPreferences {
   lastTab: HifzHubTabId;
@@ -30,6 +41,9 @@ export interface VoiceHifzPreferences {
   voiceGuidanceEnabled: boolean;
   highContrastMode: boolean;
   hideTextFocus: boolean;
+  chunkLongAyahs: boolean;
+  pausePreset: EchoPausePreset;
+  smartGuidanceEnabled: boolean;
   revealStyle: BlankRevealStyle;
   showAyahNumbers: boolean;
   showFirstWordStarter: boolean;
@@ -73,6 +87,9 @@ export const DEFAULT_VOICE_HIFZ_PREFS: VoiceHifzPreferences = {
   voiceGuidanceEnabled: false,
   highContrastMode: false,
   hideTextFocus: false,
+  chunkLongAyahs: true,
+  pausePreset: 'comfortable',
+  smartGuidanceEnabled: true,
   revealStyle: 'guides',
   showAyahNumbers: true,
   showFirstWordStarter: false,
@@ -87,16 +104,36 @@ export function loadVoiceHifzPrefs(): VoiceHifzPreferences {
     const raw = window.localStorage.getItem(PREFS_KEY);
     if (!raw) return DEFAULT_VOICE_HIFZ_PREFS;
     const parsed = JSON.parse(raw) as Partial<VoiceHifzPreferences>;
+    const normalizedRate = parsed.playbackRate === 0.85 ? 0.85 : 1.0;
+    const rawRepeats = Number(parsed.eachAyahRepeats) || 1;
+    const clampedRepeats = rawRepeats <= 1 ? 1 : rawRepeats === 2 ? 2 : rawRepeats <= 3 ? 3 : 5;
     return {
       ...DEFAULT_VOICE_HIFZ_PREFS,
       ...parsed,
+      // Always locked to Al-Husary Al-Mu'allim inside Hifz Lab
+      reciterId: HUSARY_MUALLIM_RECITER_ID,
+      sensitivity: 'balanced',
+      locale: 'ar-SA',
+      playbackRate: normalizedRate,
+      eachAyahRepeats: clampedRepeats,
+      blockRepeats: 1,
+      cumulative: false,
+      listenBeforeRepeat: 1,
+      echoBufferMs: 400,
+      chunkLongAyahs: parsed.chunkLongAyahs !== false,
+      pausePreset: parsed.pausePreset === 'long' ? 'long' : 'comfortable',
+      smartGuidanceEnabled:
+        typeof parsed.smartGuidanceEnabled === 'boolean'
+          ? parsed.smartGuidanceEnabled
+          : true,
       surahNumber: Math.max(1, Math.min(114, Number(parsed.surahNumber) || 112)),
       fromAyah: Math.max(1, Number(parsed.fromAyah) || 1),
       toAyah: Math.max(1, Number(parsed.toAyah) || 4),
       pageNumber: Math.max(1, Math.min(604, Number(parsed.pageNumber) || 604)),
-      eachAyahRepeats: Math.max(1, Math.min(10, Number(parsed.eachAyahRepeats) || 1)),
-      blockRepeats: Math.max(1, Math.min(10, Number(parsed.blockRepeats) || 1)),
-      echoBufferMs: Math.max(250, Math.min(700, Number(parsed.echoBufferMs) || 400)),
+      lastTab:
+        parsed.lastTab === 'reveal' || parsed.lastTab === 'mutashabihat'
+          ? parsed.lastTab
+          : 'echo',
     };
   } catch {
     return DEFAULT_VOICE_HIFZ_PREFS;
@@ -200,17 +237,39 @@ export function resolveSafeHifzReciterId(requestedId: string): string {
   return synced[0]?.id ?? 'husary';
 }
 
+/**
+ * Resolves live-verified HTTPS primary + mirror URLs exclusively for
+ * Sheikh Mahmoud Khalil Al-Husary — المصحف المعلم (200 OK, audio/mpeg, ACAO:*).
+ * NEVER falls back to a different Qari.
+ */
+export function resolveHusaryMuallimUrls(surahNumber: number, ayahNumber: number): string[] {
+  const s = String(Math.max(1, Math.min(114, Math.floor(surahNumber)))).padStart(3, '0');
+  const a = String(Math.max(1, Math.floor(ayahNumber))).padStart(3, '0');
+  const file = `${s}${a}.mp3`;
+  const primary = `${HUSARY_MUALLIM_PRIMARY_BASE}${file}`;
+  const mirror = `${HUSARY_MUALLIM_MIRROR_BASE}${file}`;
+  return [primary, mirror];
+}
+
 export function resolveAyahAudioUrls(
   surahNumber: number,
   ayahNumber: number,
-  reciterId: string
+  _reciterId?: string
 ): string[] {
-  const safeId = resolveSafeHifzReciterId(reciterId);
-  const track = audioRepository.resolveAyahTrack(surahNumber, ayahNumber, safeId);
-  const urls: string[] = [];
-  if (track.url) urls.push(track.url);
-  if (track.alternateUrls?.length) urls.push(...track.alternateUrls);
-  return urls;
+  // Always locked to Al-Husary Mu'allim inside Hifz Lab
+  const track = audioRepository.resolveAyahTrack(
+    surahNumber,
+    ayahNumber,
+    HUSARY_MUALLIM_RECITER_ID
+  );
+  const set = new Set<string>(resolveHusaryMuallimUrls(surahNumber, ayahNumber));
+  if (track.url && track.url.includes('Husary_Muallim')) set.add(track.url);
+  if (track.alternateUrls?.length) {
+    for (const u of track.alternateUrls) {
+      if (u && u.includes('Husary_Muallim')) set.add(u);
+    }
+  }
+  return Array.from(set);
 }
 
 /**

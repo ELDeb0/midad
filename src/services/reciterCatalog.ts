@@ -83,6 +83,12 @@ const VERIFIED_MIRRORS: Record<string, AudioMirror[]> = {
   'husary-mujawwad': [
     {provider: 'alquran-cloud', baseUrl: 'ar.husarymujawwad', bitrate: 128},
   ],
+  'husary-muallim': [
+    {
+      provider: 'everyayah',
+      baseUrl: 'https://mirrors.quranicaudio.com/everyayah/Husary_Muallim_128kbps/',
+    },
+  ],
   minshawi: [
     {provider: 'quran-com', baseUrl: 'https://verses.quran.com/Minshawi/Murattal/mp3/'},
     {provider: 'alquran-cloud', baseUrl: 'ar.minshawi', bitrate: 128},

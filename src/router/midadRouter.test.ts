@@ -36,6 +36,12 @@ describe('midadRouter', () => {
       hifzMode: 'echo',
       hifzKhatmaLink: true,
     });
+    assert.deepEqual(parseRoute('/hifz', '?mode=repeat&surah=2&ayah=255'), {
+      view: 'hifz',
+      hifzMode: 'echo',
+      surah: 2,
+      ayah: 255,
+    });
     assert.deepEqual(parseRoute('/reciters'), {view: 'reciters'});
     assert.deepEqual(parseRoute('/notes'), {view: 'notes'});
     assert.deepEqual(parseRoute('/share'), {view: 'share'});

@@ -48,18 +48,13 @@ const HUB_TABS: ReadonlyArray<{
 }> = [
   {
     id: 'echo',
-    label: 'التلقين الصوتي',
-    subtitleAr: 'الشيخ يقرأ ثم تردّد بعده؛ إذا قرأت الآية صحيحة ينتقل تلقائياً للتالية.',
+    label: 'الترديد والتلقين',
+    subtitleAr: 'استمع للشيخ الحصري ثم ردّد بعده بهدوء مع تقطيع الآيات الطويلة تلقائياً.',
   },
   {
     id: 'reveal',
     label: 'صفحة خالية',
-    subtitleAr: 'ابدأ بصفحة خالية وتظهر كل كلمة بمجرد قراءتها بصوت واضح مع مساعدات هادئة.',
-  },
-  {
-    id: 'revision',
-    label: 'التكرار والربط',
-    subtitleAr: 'خطط مراجعة متباعدة هادئة تساعدك على تثبيت المحفوظ دون تراكم.',
+    subtitleAr: 'تظهر كل كلمة بمجرد قراءتها بصوت واضح مع مساعدات هادئة دون تشتيت.',
   },
   {
     id: 'mutashabihat',
@@ -306,12 +301,12 @@ export const HifzHubPage: React.FC<HifzHubPageProps> = ({
         )}
       </section>
 
-      {/* Calm 4-Mode Segmented Switcher + 1-line Plain Arabic Subtitle */}
+      {/* Clean 3-Tab Primary Switcher + 1-line Plain Arabic Subtitle */}
       <div className="space-y-2.5">
         <div
           role="tablist"
           aria-label="أدوات مختبر الحفظ"
-          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl border border-hairline bg-sheet p-1.5"
+          className="grid grid-cols-3 gap-1.5 rounded-2xl border border-hairline bg-sheet p-1.5"
         >
           {HUB_TABS.map(({id, label}) => {
             const active = activeTab === id;
@@ -322,7 +317,7 @@ export const HifzHubPage: React.FC<HifzHubPageProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleSelectTab(id)}
-                className={`min-h-[46px] rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer px-2 ${
+                className={`min-h-[52px] rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer px-2 ${
                   active
                     ? 'border border-[var(--midad-accent)]/55 bg-accent-soft text-accent'
                     : 'border border-transparent text-ink-secondary hover:text-ink'

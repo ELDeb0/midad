@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AnimatePresence, motion} from 'framer-motion';
 import {
+  ChevronDown,
   Eye,
   EyeOff,
   HelpCircle,
@@ -16,7 +17,7 @@ import {
 import {getPageMeta} from '../../../data/pageMeta';
 import {audioEngine, quranRepository} from '../../../services';
 import {
-  advanceRevealCursor,
+  advanceRevealCursorAlternatives,
   buildDisplayWordTokens,
   getFirstLetterHint,
   type DisplayWordToken,
@@ -24,20 +25,19 @@ import {
 import {
   VoiceRecitationEngine,
   isSpeechRecognitionSupported,
-  type SpeechLocale,
   type VoiceEngineSnapshot,
 } from '../../../services/voiceRecitationEngine';
 import type {AyahRecord} from '../../../types';
 import {formatMushafNumber} from '../../../utils';
 import {hifzRepository} from '../services/hifzRepository';
 import {
-  getSyncedHifzReciters,
+  HUSARY_MUALLIM_LABEL_AR,
   loadHifzRangeAyahs,
-  resolveAyahAudioUrls,
+  resolveHusaryMuallimUrls,
   type VoiceHifzPreferences,
 } from '../utils/voiceHifzPrefs';
-import {VoiceRangeSelector} from './VoiceRangeSelector';
 import {MicTestPanel} from './MicTestPanel';
+import {VoiceRangeSelector} from './VoiceRangeSelector';
 
 interface BlankPageRevealViewProps {
   prefs: VoiceHifzPreferences;
@@ -56,8 +56,10 @@ interface FlatWordSlot {
 
 /**
  * Mode 2: التسميع على صفحة خالية | Blank-Page Voice Reveal Mode.
- * Zero layout shift (CLS = 0): exact Uthmanic word widths are reserved cleanly
- * while words progressively ink-in as recited aloud accurately.
+ * - Multi-alternative matching (maxAlternatives = 3) with 3-word anti-stuck lookahead.
+ * - Every hidden/stuck word slot is directly tappable to reveal/skip in 1 tap.
+ * - Audio prompts locked cleanly to Al-Husary Mu'allim (zero reciter dropdown).
+ * - Simplified Settings sheet (<= 5 calm controls).
  */
 export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
   prefs,
@@ -70,9 +72,17 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
   const [loadingRange, setLoadingRange] = useState(false);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsOpen]);
   const [manualMode, setManualMode] = useState(() => !isSpeechRecognitionSupported());
 
-  // Reveal tracking state
   const [revealedSet, setRevealedSet] = useState<Set<number>>(() => new Set());
   const [assistedSet, setAssistedSet] = useState<Set<number>>(() => new Set());
   const [hintedSet, setHintedSet] = useState<Set<number>>(() => new Set());
@@ -81,12 +91,13 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
   const [wordCursor, setWordCursor] = useState(0);
   const [selfRevealedCount, setSelfRevealedCount] = useState(0);
   const [helpCount, setHelpCount] = useState(0);
+  const [lastHeardText, setLastHeardText] = useState('');
+  const [showHeardDebug, setShowHeardDebug] = useState(false);
   const ayahHelpCountsRef = useRef<Record<string, number>>({});
   const [sessionActive, setSessionActive] = useState(false);
   const [rangeComplete, setRangeComplete] = useState(false);
   const [announcement, setAnnouncement] = useState('');
 
-  const syncedReciters = useMemo(() => getSyncedHifzReciters(), []);
   const engineRef = useRef<VoiceRecitationEngine | null>(null);
   const [engineSnap, setEngineSnap] = useState<VoiceEngineSnapshot | null>(null);
 
@@ -99,7 +110,6 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
   prefsRef.current = prefs;
   sessionActiveRef.current = sessionActive;
 
-  // Build flat word geometry preserving per-ayah grouping
   const {ayahGroups, flatSlots, ayahWordRanges} = useMemo(() => {
     const groups: Array<{ayah: AyahRecord; slots: FlatWordSlot[]; startIdx: number; endIdx: number}> = [];
     const slots: FlatWordSlot[] = [];
@@ -130,27 +140,21 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
 
     flatSlotsRef.current = slots;
     flatTokensRef.current = tokens;
-    return {ayahGroups: groups, flatSlots: slots, flatTokens: tokens, ayahWordRanges: ranges};
+    return {ayahGroups: groups, flatSlots: slots, ayahWordRanges: ranges};
   }, [ayahs]);
 
-  // Reset reveal state cleanly when ayahs or starter-word option change
   const resetRevealState = useCallback(
     (sourceAyahs: AyahRecord[], showStarter: boolean) => {
       const initialRevealed = new Set<number>();
       let g = 0;
       sourceAyahs.forEach((ay) => {
         const toks = buildDisplayWordTokens(ay.textUthmani);
-        if (showStarter && toks.length > 0) {
-          initialRevealed.add(g);
-        }
+        if (showStarter && toks.length > 0) initialRevealed.add(g);
         g += toks.length;
       });
 
-      // Find first unrevealed index
       let firstHidden = 0;
-      while (initialRevealed.has(firstHidden) && firstHidden < g) {
-        firstHidden += 1;
-      }
+      while (initialRevealed.has(firstHidden) && firstHidden < g) firstHidden += 1;
 
       setRevealedSet(initialRevealed);
       setAssistedSet(new Set());
@@ -162,6 +166,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
       spokenOffsetRef.current = 0;
       setSelfRevealedCount(0);
       setHelpCount(0);
+      setLastHeardText('');
       ayahHelpCountsRef.current = {};
       setRangeComplete(false);
       engineRef.current?.resetTranscript();
@@ -169,7 +174,6 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     []
   );
 
-  // Load selected range offline-first
   useEffect(() => {
     let active = true;
     setLoadingRange(true);
@@ -224,15 +228,17 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     }
   }, [ayahs, helpCount]);
 
-  // Helper to apply progressive transcript matching
   const processTranscript = useCallback(
-    (combinedTranscript: string) => {
+    (combinedTranscript: string, alternatives?: string[]) => {
+      if (combinedTranscript) setLastHeardText(combinedTranscript);
       const tokens = flatTokensRef.current;
       if (tokens.length === 0 || cursorRef.current >= tokens.length) return;
 
-      const advance = advanceRevealCursor(
+      const alts =
+        alternatives && alternatives.length > 0 ? alternatives : [combinedTranscript];
+      const advance = advanceRevealCursorAlternatives(
         tokens,
-        combinedTranscript,
+        alts,
         cursorRef.current,
         spokenOffsetRef.current
       );
@@ -242,14 +248,9 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
       if (advance.newlyMatchedIndices.length > 0 || advance.skippedIndices.length > 0) {
         setRevealedSet((prev) => {
           const next = new Set(prev);
-          for (const idx of advance.newlyMatchedIndices) {
-            next.add(idx);
-          }
-          // Skip over starter-word indices that are already revealed
+          for (const idx of advance.newlyMatchedIndices) next.add(idx);
           let nextCur = advance.nextCursor;
-          while (next.has(nextCur) && nextCur < tokens.length) {
-            nextCur += 1;
-          }
+          while (next.has(nextCur) && nextCur < tokens.length) nextCur += 1;
           cursorRef.current = nextCur;
           setWordCursor(nextCur);
           return next;
@@ -257,6 +258,8 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
 
         if (advance.newlyMatchedIndices.length > 0) {
           setSelfRevealedCount((c) => c + advance.newlyMatchedIndices.length);
+        }
+        if (advance.newlyMatchedIndices.length > 0 || advance.skippedIndices.length > 0) {
           setSkippedSet((prev) => {
             const next = new Set(prev);
             for (const idx of advance.newlyMatchedIndices) next.delete(idx);
@@ -265,10 +268,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
           });
         }
 
-        if (advance.skippedIndices.length > 0) {
-          setAnnouncement('انتبه لكلمة هنا');
-        }
-
+        if (advance.skippedIndices.length > 0) setAnnouncement('انتبه لكلمة هنا');
         if (advance.completed || cursorRef.current >= tokens.length) {
           markRangeFinished();
         }
@@ -277,23 +277,19 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     [markRangeFinished]
   );
 
-  // Instantiate shared engine once
   useEffect(() => {
     const engine = new VoiceRecitationEngine({
       onStateChange: (snap) => {
         setEngineSnap(snap);
-        if (snap.manualFallbackRequired) {
-          setManualMode(true);
-        }
+        if (snap.manualFallbackRequired) setManualMode(true);
       },
-      onTranscript: (combined) => {
-        processTranscript(combined);
+      onTranscript: (combined, _finalText, _interimText, alternatives) => {
+        processTranscript(combined, alternatives);
       },
       onListeningTimeout: () => {
-        // Keep listening gently in Reveal mode unless user paused or finished
         if (sessionActiveRef.current && cursorRef.current < flatTokensRef.current.length) {
           engine.startListeningAfterEchoBuffer({
-            delayMs: 250,
+            delayMs: 300,
             playReadyChime: false,
             resetTranscript: true,
           });
@@ -308,6 +304,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
       if (document.visibilityState !== 'visible') {
         engine.pause();
         setSessionActive(false);
+        sessionActiveRef.current = false;
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -321,12 +318,12 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
 
   useEffect(() => {
     engineRef.current?.configure({
-      locale: prefs.locale,
-      echoBufferMs: prefs.echoBufferMs,
-      chimesEnabled: prefs.chimesEnabled,
+      locale: 'ar-SA',
+      echoBufferMs: 400,
+      chimesEnabled: prefs.smartGuidanceEnabled,
       voiceGuidanceEnabled: false,
     });
-  }, [prefs.locale, prefs.echoBufferMs, prefs.chimesEnabled]);
+  }, [prefs.smartGuidanceEnabled]);
 
   const currentSlot = flatSlots[wordCursor] ?? null;
   const currentAyahKey = currentSlot?.ayahKey ?? ayahs[0]?.ayahKey ?? null;
@@ -345,9 +342,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
       return;
     }
     audioEngine.pause();
-    if (rangeComplete) {
-      resetRevealState(ayahs, prefs.showFirstWordStarter);
-    }
+    if (rangeComplete) resetRevealState(ayahs, prefs.showFirstWordStarter);
     setSessionActive(true);
     sessionActiveRef.current = true;
     spokenOffsetRef.current = 0;
@@ -357,14 +352,13 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
       return;
     }
     engine.startListeningAfterEchoBuffer({
-      delayMs: 250,
-      playReadyChime: true,
+      delayMs: 300,
+      playReadyChime: prefs.smartGuidanceEnabled,
       announcementAr: 'ابدأ التسميع بالصوت',
       resetTranscript: true,
     });
   };
 
-  // --- Helper 5: Reset current ayah (re-hide) ---
   const handleResetAyah = useCallback(
     (ayahKey: string) => {
       const range = ayahWordRanges.get(ayahKey);
@@ -372,9 +366,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
       setRevealedSet((prev) => {
         const next = new Set(prev);
         for (let i = range.start; i < range.end; i += 1) {
-          if (!(prefsRef.current.showFirstWordStarter && i === range.start)) {
-            next.delete(i);
-          }
+          if (!(prefsRef.current.showFirstWordStarter && i === range.start)) next.delete(i);
         }
         return next;
       });
@@ -413,20 +405,11 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     [ayahWordRanges]
   );
 
-  const registerAyahHelp = useCallback(
-    (ayahKey: string) => {
-      setHelpCount((c) => c + 1);
-      const nextVal = (ayahHelpCountsRef.current[ayahKey] ?? 0) + 1;
-      ayahHelpCountsRef.current[ayahKey] = nextVal;
-      if (prefsRef.current.autoRepeatOnTwoHelps && nextVal > 2) {
-        onToast?.('تجاوزت كلمتي مساعدة — أُعيدت الآية لتثبيتها بهدوء.');
-        window.setTimeout(() => handleResetAyah(ayahKey), 350);
-      }
-    },
-    [handleResetAyah, onToast]
-  );
+  const registerAyahHelp = useCallback((ayahKey: string) => {
+    setHelpCount((c) => c + 1);
+    ayahHelpCountsRef.current[ayahKey] = (ayahHelpCountsRef.current[ayahKey] ?? 0) + 1;
+  }, []);
 
-  // --- Helper 1: أول حرف (First Letter Hint) ---
   const handleHintFirstLetter = () => {
     if (!currentSlot) return;
     setHintedSet((prev) => new Set(prev).add(currentSlot.globalIndex));
@@ -435,12 +418,21 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     setAnnouncement(`أول حرف: ${getFirstLetterHint(currentSlot.token.raw)}`);
   };
 
-  // --- Tap directly on any skipped/missed word slot to reveal it gently ---
-  const handleTapSkippedSlot = (slot: FlatWordSlot) => {
+  // Allow tapping ANY hidden/stuck word directly on the page to reveal/skip it in 1 tap
+  const handleTapHiddenSlot = (slot: FlatWordSlot) => {
     const idx = slot.globalIndex;
     setRevealedSet((prev) => {
       const next = new Set(prev);
       next.add(idx);
+      if (idx === cursorRef.current) {
+        let nextCur = idx + 1;
+        while (next.has(nextCur) && nextCur < flatTokensRef.current.length) nextCur += 1;
+        cursorRef.current = nextCur;
+        setWordCursor(nextCur);
+        if (nextCur >= flatTokensRef.current.length) {
+          window.setTimeout(() => markRangeFinished(), 150);
+        }
+      }
       return next;
     });
     setAssistedSet((prev) => new Set(prev).add(idx));
@@ -454,54 +446,33 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     setAnnouncement(`كُشفت الكلمة: ${slot.token.raw}`);
   };
 
-  // --- Helper 2: كلمة (Peek 1 word and advance cursor) ---
   const handleRevealOneWord = () => {
     if (!currentSlot) return;
-    const idx = currentSlot.globalIndex;
-    setRevealedSet((prev) => {
-      const next = new Set(prev);
-      next.add(idx);
-      let nextCur = idx + 1;
-      while (next.has(nextCur) && nextCur < flatTokensRef.current.length) {
-        nextCur += 1;
-      }
-      cursorRef.current = nextCur;
-      setWordCursor(nextCur);
-      if (nextCur >= flatTokensRef.current.length) {
-        window.setTimeout(() => markRangeFinished(), 150);
-      }
-      return next;
-    });
-    setAssistedSet((prev) => new Set(prev).add(idx));
-    setSkippedSet((prev) => {
-      const next = new Set(prev);
-      next.delete(idx);
-      return next;
-    });
-    registerAyahHelp(currentSlot.ayahKey);
-    void hifzRepository.recordPeek(currentSlot.ayahKey);
+    handleTapHiddenSlot(currentSlot);
   };
 
-  // --- Helper 3: استمع (Audio prompt with strict acoustic isolation!) ---
   const handleAudioPrompt = async () => {
     const engine = engineRef.current;
     if (!engine || !currentAyah) return;
     audioEngine.pause();
-    const urls = resolveAyahAudioUrls(currentAyah.surahNumber, currentAyah.ayahNumber, prefs.reciterId);
+    const urls = resolveHusaryMuallimUrls(currentAyah.surahNumber, currentAyah.ayahNumber);
     const wasActive = sessionActiveRef.current;
     registerAyahHelp(currentAyah.ayahKey);
 
-    await engine.playSheikhAyah(
+    const res = await engine.playSheikhAyah(
       urls,
-      0.85,
+      prefs.playbackRate,
       `استماع للآية ${formatMushafNumber(currentAyah.ayahNumber, true)}`
     );
+    if (!res.completed) {
+      onToast?.('تعذّر تشغيل صوت الشيخ الحصري مؤقتاً.');
+    }
 
     if (wasActive && !manualMode && isSpeechRecognitionSupported()) {
       spokenOffsetRef.current = 0;
       engine.startListeningAfterEchoBuffer({
-        delayMs: prefs.echoBufferMs,
-        playReadyChime: true,
+        delayMs: 400,
+        playReadyChime: prefs.smartGuidanceEnabled,
         resetTranscript: true,
       });
     } else if (wasActive) {
@@ -511,15 +482,13 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
     }
   };
 
-  // --- Helper 4: الآية (Temporarily reveal/hide full current ayah) ---
   const handleToggleRevealAyah = () => {
     if (!currentAyah) return;
     const key = currentAyah.ayahKey;
     setTempRevealedAyahs((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
+      if (next.has(key)) next.delete(key);
+      else {
         next.add(key);
         registerAyahHelp(key);
         void hifzRepository.recordPeek(key);
@@ -538,33 +507,34 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
   const revealedCount = revealedSet.size;
 
   return (
-    <div className="space-y-4 pb-36 md:pb-24">
+    <div className="space-y-4 pb-44 md:pb-24">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {announcement}
       </div>
 
-      {/* Compact active range trigger + quiet 1-line note */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-hairline bg-sheet/75 px-4 py-2.5 text-xs">
-        <span className="text-ink-secondary">
+      {/* Top Locked Qari Label & Settings */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-hairline bg-sheet/80 px-4 py-2.5 text-xs">
+        <span className="text-ink-secondary truncate">
           {firstSurahMeta ? `سورة ${firstSurahMeta.nameAr}` : 'المصحف الشريف'} · صفحة{' '}
           {formatMushafNumber(resolvedPage, useArabicIndic)}
         </span>
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="min-h-[34px] rounded-lg px-2.5 text-accent font-medium hover:bg-accent-soft transition-colors cursor-pointer"
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-2.5 text-accent font-medium hover:bg-accent-soft transition-colors cursor-pointer"
         >
-          تغيير النطاق
+          <SlidersHorizontal size={14} strokeWidth={1.5} />
+          <span>الإعدادات</span>
         </button>
       </div>
 
-      {/* Top Controls Strip */}
+      {/* Primary Action Button */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <button
           type="button"
           onClick={handleToggleSession}
           disabled={loadingRange || ayahs.length === 0}
-          className={`inline-flex min-h-[52px] w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl px-5 text-sm font-medium transition-opacity cursor-pointer disabled:opacity-45 ${
+          className={`inline-flex min-h-[56px] w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl px-6 text-sm sm:text-base font-medium transition-opacity cursor-pointer disabled:opacity-45 ${
             sessionActive
               ? 'border border-[var(--midad-accent)] bg-accent-soft text-accent'
               : 'bg-[var(--midad-accent)] text-[var(--midad-on-accent)] hover:opacity-90'
@@ -583,36 +553,25 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
           )}
         </button>
 
-        <div className="grid grid-cols-2 sm:flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              const next = !manualMode;
-              setManualMode(next);
-              if (next) engineRef.current?.stopMicImmediate();
-            }}
-            className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs cursor-pointer ${
-              manualMode
-                ? 'border-[var(--midad-accent)]/55 bg-accent-soft text-accent'
-                : 'border-hairline bg-sheet text-ink-secondary'
-            }`}
-          >
-            {manualMode ? <MicOff size={14} strokeWidth={1.5} /> : <Mic size={14} strokeWidth={1.5} />}
-            <span>{manualMode ? 'يدوي' : 'صوتي'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-hairline bg-sheet px-3.5 text-xs text-ink cursor-pointer"
-          >
-            <SlidersHorizontal size={15} strokeWidth={1.5} className="text-accent" />
-            <span>إعدادات</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            const next = !manualMode;
+            setManualMode(next);
+            if (next) engineRef.current?.stopMicImmediate();
+          }}
+          className={`inline-flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border px-4 text-xs cursor-pointer ${
+            manualMode
+              ? 'border-[var(--midad-accent)]/55 bg-accent-soft text-accent'
+              : 'border-hairline bg-sheet text-ink-secondary'
+          }`}
+        >
+          {manualMode ? <MicOff size={15} strokeWidth={1.5} /> : <Mic size={15} strokeWidth={1.5} />}
+          <span>{manualMode ? 'الوضع اليدوي' : 'الميكروفون جاهز'}</span>
+        </button>
       </div>
 
-      {/* Live Status Indicator */}
+      {/* Live Status Line */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
         <span className="inline-flex items-center gap-2 text-ink-secondary">
           <span
@@ -626,11 +585,11 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
           />
           <span>
             {isListening
-              ? 'الميكروفون يستمع — اقرأ بهدوء لتظهر الكلمات'
+              ? 'الميكروفون يستمع — اضغط أي كلمة مخفية لتخطيها عند الحاجة'
               : isSheikh
-                ? 'تلاوة الشيخ جارية...'
+                ? 'تلاوة الشيخ الحصري جارية...'
                 : manualMode
-                  ? 'الوضع اليدوي — اضغط «كلمة» أو «أول حرف» للمتابعة'
+                  ? 'الوضع اليدوي — اضغط «كلمة» أو على أي فراغ لإظهاره'
                   : 'اضغط «ابدأ التسميع بالصوت» لفتح الميكروفون'}
           </span>
         </span>
@@ -639,12 +598,45 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
         </span>
       </div>
 
+      {/* Collapsible "ماذا سمع الميكروفون؟" Strip */}
+      {(lastHeardText || Boolean(engineSnap?.errorMessageAr)) && (
+        <div className="px-1">
+          <button
+            type="button"
+            aria-expanded={showHeardDebug}
+            onClick={() => setShowHeardDebug((v) => !v)}
+            className="inline-flex min-h-[36px] items-center gap-1.5 text-[11px] text-ink-muted hover:text-accent cursor-pointer"
+          >
+            <span>ماذا سمع الميكروفون؟</span>
+            <ChevronDown
+              size={13}
+              strokeWidth={1.5}
+              className={`transition-transform ${showHeardDebug ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {showHeardDebug && (
+            <div className="mt-1 rounded-xl border border-hairline bg-sheet px-3.5 py-2.5 text-[11px] space-y-1">
+              <p className="text-ink-secondary">
+                <span className="text-ink-muted">المسموع: </span>
+                <span>{lastHeardText || 'لم يُلتقط نص بعد'}</span>
+              </p>
+              {currentSlot && (
+                <p className="text-ink-secondary">
+                  <span className="text-ink-muted">الكلمة المنتظرة: </span>
+                  <span>{currentSlot.token.raw}</span>
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {hasAnySkipped && (
         <div
           role="status"
           className="rounded-xl border border-[#C97B63]/35 bg-[#C97B63]/10 px-4 py-2 text-xs text-[#C97B63]"
         >
-          انتبه لكلمة هنا — يمكنك العودة إليها أو الضغط على «كلمة» لإظهارها.
+          تم تجاوز كلمة غير واضحة — اضغط على الفراغ المظلّل لإظهارها في لمسة واحدة.
         </div>
       )}
 
@@ -666,17 +658,14 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
         </div>
       )}
 
-      {/* Authentic Empty Mushaf Parchment Frame (CLS = 0) */}
+      {/* Empty Mushaf Frame (CLS = 0) */}
       <section
         aria-label="صفحة التسميع الخالية"
         className="rounded-3xl border border-hairline-strong bg-sheet p-5 sm:p-8 shadow-[0_12px_36px_rgba(0,0,0,0.16)]"
       >
-        {/* Subtle Page Orientation Header */}
         <div className="flex items-center justify-between gap-3 border-b border-hairline pb-3 mb-6 text-xs text-ink-muted">
           <span>{firstSurahMeta ? `سورة ${firstSurahMeta.nameAr}` : 'المصحف الشريف'}</span>
-          <span>
-            الجزء {formatMushafNumber(pageMeta.juz, useArabicIndic)}
-          </span>
+          <span>الجزء {formatMushafNumber(pageMeta.juz, useArabicIndic)}</span>
           <span className="tabular-nums">
             صفحة {formatMushafNumber(resolvedPage, useArabicIndic)}
           </span>
@@ -695,10 +684,10 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
           >
             {ayahGroups.map(({ayah, slots, startIdx, endIdx}, groupIdx) => {
               const ayahComplete =
-                endIdx > startIdx &&
-                slots.every((s) => revealedSet.has(s.globalIndex));
+                endIdx > startIdx && slots.every((s) => revealedSet.has(s.globalIndex));
               const isTempShown = tempRevealedAyahs.has(ayah.ayahKey);
-              const prevSurah = groupIdx > 0 ? ayahGroups[groupIdx - 1].ayah.surahNumber : ayah.surahNumber;
+              const prevSurah =
+                groupIdx > 0 ? ayahGroups[groupIdx - 1].ayah.surahNumber : ayah.surahNumber;
               const startsNewSurah = groupIdx > 0 && ayah.surahNumber !== prevSurah;
               const newSurahMeta = startsNewSurah
                 ? quranRepository.getSurahMeta(ayah.surahNumber)
@@ -709,7 +698,6 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
                   {startsNewSurah && (
                     <div
                       role="separator"
-                      aria-label={newSurahMeta ? `سورة ${newSurahMeta.nameAr}` : 'سورة جديدة'}
                       className="my-5 flex items-center gap-3 text-center font-editorial text-sm sm:text-base font-medium text-accent leading-normal"
                     >
                       <span className="h-px flex-1 bg-hairline-strong/75" aria-hidden="true" />
@@ -727,58 +715,40 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
                     const isActiveCaret = !rangeComplete && wordCursor === slot.globalIndex;
 
                     return (
-                      <span
-                        key={slot.globalIndex}
-                        className="relative inline-block mx-1 align-baseline"
-                      >
-                        {/* Exact Uthmanic width reserved invisibly when hidden -> ZERO CLS */}
+                      <span key={slot.globalIndex} className="relative inline-block mx-1 align-baseline">
                         <span
                           aria-hidden={!revealed}
                           className={`inline-block transition-opacity duration-200 motion-reduce:transition-none ${
-                            revealed
-                              ? 'opacity-100 text-ink'
-                              : 'opacity-0 pointer-events-none'
+                            revealed ? 'opacity-100 text-ink' : 'opacity-0 pointer-events-none'
                           }`}
                         >
                           {slot.token.raw}
                         </span>
 
-                        {/* Hidden slot overlay (guides or pure blank paper); skipped slots are directly tappable */}
-                        {!revealed &&
-                          (skipped ? (
-                            <button
-                              type="button"
-                              onClick={() => handleTapSkippedSlot(slot)}
-                              aria-label="كلمة فائتة — اضغط لإظهارها"
-                              title="اضغط لإظهار الكلمة"
-                              className="absolute inset-x-0 bottom-[0.38em] top-[0.5em] rounded-sm flex items-center justify-center border-b-2 border-[#C97B63]/85 bg-[#C97B63]/12 hover:bg-[#C97B63]/20 transition-colors cursor-pointer"
-                            >
-                              {hinted && (
-                                <span className="text-[19px] sm:text-[22px] text-accent font-editorial leading-none">
-                                  {getFirstLetterHint(slot.token.raw)}
-                                </span>
-                              )}
-                            </button>
-                          ) : (
-                            <span
-                              aria-hidden="true"
-                              className={`absolute inset-x-0 bottom-[0.42em] top-[0.55em] rounded-sm flex items-center justify-center ${
-                                isActiveCaret
+                        {/* EVERY hidden/stuck word is directly tappable in 1 tap so user never stalls */}
+                        {!revealed && (
+                          <button
+                            type="button"
+                            onClick={() => handleTapHiddenSlot(slot)}
+                            aria-label={skipped ? 'كلمة فائتة — اضغط لإظهارها' : 'اضغط لإظهار الكلمة'}
+                            className={`absolute inset-x-0 bottom-[0.38em] top-[0.5em] rounded-sm flex items-center justify-center transition-colors cursor-pointer ${
+                              skipped
+                                ? 'border-b-2 border-[#C97B63]/85 bg-[#C97B63]/14 hover:bg-[#C97B63]/22'
+                                : isActiveCaret
                                   ? 'border-b-2 border-[var(--midad-accent)] bg-accent-soft/45 animate-pulse'
                                   : prefs.revealStyle === 'guides'
-                                    ? 'border-b border-hairline-strong/80'
-                                    : 'border-b border-transparent'
-                              }`}
-                            >
-                              {hinted && (
-                                <span className="text-[19px] sm:text-[22px] text-accent font-editorial leading-none">
-                                  {getFirstLetterHint(slot.token.raw)}
-                                </span>
-                              )}
-                            </span>
-                          ))}
+                                    ? 'border-b border-hairline-strong/80 hover:bg-accent-soft/25'
+                                    : 'border-b border-transparent hover:bg-accent-soft/20'
+                            }`}
+                          >
+                            {hinted && (
+                              <span className="text-[19px] sm:text-[22px] text-accent font-editorial leading-none">
+                                {getFirstLetterHint(slot.token.raw)}
+                              </span>
+                            )}
+                          </button>
+                        )}
 
-                        {/* Subtle brass dot marking assisted word */}
                         {assisted && revealed && (
                           <span
                             aria-label="كلمة بمساعدة"
@@ -789,7 +759,6 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
                     );
                   })}
 
-                  {/* Ayah Number Medallion Ornament */}
                   {prefs.showAyahNumbers && (
                     <span
                       className={`inline-flex items-center justify-center mx-1.5 h-8 min-w-[2rem] px-1.5 rounded-full border text-sm font-sans tabular-nums align-middle transition-colors ${
@@ -808,36 +777,31 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
         )}
       </section>
 
-      {/* Calm Revision Summary Banner on Completion */}
       {rangeComplete && (
         <div
           role="status"
           className="rounded-2xl border border-[#5DA396]/50 bg-[#5DA396]/10 px-5 py-4 text-center space-y-2"
         >
-          <p className="font-editorial text-lg font-bold text-ink">
-            أتممت التسميع بحمد الله
-          </p>
+          <p className="font-editorial text-lg font-bold text-ink">أتممت التسميع بحمد الله</p>
           <p className="text-xs sm:text-sm text-ink-secondary">
             أظهرت {formatMushafNumber(selfRevealedCount, useArabicIndic)} كلمة بنفسك · استعنت بالمساعدة{' '}
-            {formatMushafNumber(helpCount, useArabicIndic)} مرة · بدون أي درجات مخيفة
+            {formatMushafNumber(helpCount, useArabicIndic)} مرة
           </p>
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={() => resetRevealState(ayahs, prefs.showFirstWordStarter)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--midad-accent)]/60 bg-sheet px-5 text-xs font-medium text-accent cursor-pointer"
-            >
-              <RotateCcw size={15} strokeWidth={1.5} />
-              <span>إعادة الصفحة خالية</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => resetRevealState(ayahs, prefs.showFirstWordStarter)}
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-[var(--midad-accent)]/60 bg-sheet px-5 text-xs font-medium text-accent cursor-pointer"
+          >
+            <RotateCcw size={15} strokeWidth={1.5} />
+            <span>إعادة الصفحة خالية</span>
+          </button>
         </div>
       )}
 
-      {/* Pinned Smart Assistance Bar (مساعدات الحفظ — 5 helpers, >= 48px, zero bottom-nav overlap) */}
+      {/* Pinned Smart Assistance Dock aligned cleanly above bottom nav */}
       <div
         aria-label="مساعدات الحفظ"
-        className="fixed md:sticky bottom-[calc(env(safe-area-inset-bottom,0px)+70px)] md:bottom-3 inset-x-0 md:inset-x-auto z-30 px-3 md:px-0 pointer-events-none"
+        className="fixed md:sticky bottom-[calc(var(--bottom-stack-h,70px)+8px)] md:bottom-3 inset-x-0 md:inset-x-auto z-30 px-3 md:px-0 pointer-events-none"
       >
         <div className="mx-auto max-w-2xl rounded-2xl border border-hairline-strong bg-sheet/95 backdrop-blur-md p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.3)] pointer-events-auto">
           <div className="grid grid-cols-5 gap-1">
@@ -845,37 +809,34 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
               type="button"
               disabled={!currentSlot}
               onClick={handleHintFirstLetter}
-              className="min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] text-ink-secondary hover:bg-canvas hover:text-accent disabled:opacity-35 cursor-pointer transition-colors"
+              className="min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] text-ink-secondary hover:bg-canvas hover:text-accent disabled:opacity-35 cursor-pointer"
             >
               <Lightbulb size={17} strokeWidth={1.45} />
               <span>أول حرف</span>
             </button>
-
             <button
               type="button"
               disabled={!currentSlot}
               onClick={handleRevealOneWord}
-              className="min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] text-ink-secondary hover:bg-canvas hover:text-accent disabled:opacity-35 cursor-pointer transition-colors"
+              className="min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] text-ink-secondary hover:bg-canvas hover:text-accent disabled:opacity-35 cursor-pointer"
             >
               <HelpCircle size={17} strokeWidth={1.45} />
-              <span>كلمة</span>
+              <span>تخطي كلمة</span>
             </button>
-
             <button
               type="button"
               disabled={!currentAyah}
               onClick={() => void handleAudioPrompt()}
-              className="min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] text-ink-secondary hover:bg-canvas hover:text-accent disabled:opacity-35 cursor-pointer transition-colors"
+              className="min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] text-ink-secondary hover:bg-canvas hover:text-accent disabled:opacity-35 cursor-pointer"
             >
               <Volume2 size={17} strokeWidth={1.45} />
               <span>استمع</span>
             </button>
-
             <button
               type="button"
               disabled={!currentAyah}
               onClick={handleToggleRevealAyah}
-              className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] disabled:opacity-35 cursor-pointer transition-colors ${
+              className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] disabled:opacity-35 cursor-pointer ${
                 currentAyahTempShown
                   ? 'bg-accent-soft text-accent font-medium'
                   : 'text-ink-secondary hover:bg-canvas hover:text-accent'
@@ -888,7 +849,6 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
               )}
               <span>{currentAyahTempShown ? 'إخفاء' : 'الآية'}</span>
             </button>
-
             <button
               type="button"
               disabled={ayahs.length === 0}
@@ -897,7 +857,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
                   ? handleResetAyah(currentAyah.ayahKey)
                   : resetRevealState(ayahs, prefs.showFirstWordStarter)
               }
-              className="min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] text-ink-secondary hover:bg-canvas hover:text-accent disabled:opacity-35 cursor-pointer transition-colors"
+              className="min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] text-ink-secondary hover:bg-canvas hover:text-accent disabled:opacity-35 cursor-pointer"
             >
               <RotateCcw size={17} strokeWidth={1.45} />
               <span>إعادة</span>
@@ -906,7 +866,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
         </div>
       </div>
 
-      {/* Collapsible Blank-Page Settings Sheet */}
+      {/* Simplified Settings Sheet — STRICTLY <= 5 CONTROLS */}
       <AnimatePresence>
         {settingsOpen && (
           <div
@@ -929,7 +889,7 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
               className="relative z-10 w-full md:max-w-lg max-h-[88dvh] bg-sheet border border-hairline rounded-t-2xl md:rounded-2xl flex flex-col overflow-hidden safe-pb"
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-hairline shrink-0">
-                <h2 className="text-base font-medium text-ink">إعدادات التسميع على صفحة خالية</h2>
+                <h2 className="text-base font-medium text-ink">إعدادات المختبر</h2>
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(false)}
@@ -940,163 +900,127 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
                 </button>
               </div>
 
-              <div className="overflow-y-auto px-5 py-5 space-y-4 text-xs">
-                <VoiceRangeSelector
-                  rangeKind={prefs.rangeKind}
-                  surahNumber={prefs.surahNumber}
-                  fromAyah={prefs.fromAyah}
-                  toAyah={prefs.toAyah}
-                  pageNumber={prefs.pageNumber}
-                  useArabicIndic={useArabicIndic}
-                  disabled={sessionActive && isListening}
-                  onChange={(patch) => onUpdatePrefs(patch)}
-                />
-
-                <p className="rounded-xl border border-hairline bg-canvas/70 px-3.5 py-2.5 text-[11px] text-ink-muted leading-relaxed">
-                  يُعالج الصوت مباشرةً عبر خدمة المتصفح ولا يُسجَّل في خوادم مِداد. يقيس التعرّف الكلمات لا أحكام التجويد التفصيلية.
-                </p>
-
+              <div className="overflow-y-auto px-5 py-5 space-y-5 text-xs">
+                {/* 1. الموضع */}
                 <div className="space-y-2">
-                  <span className="text-ink font-medium block">شكل الصفحة الخالية</span>
+                  <span className="text-sm font-medium text-ink block">١. الموضع</span>
+                  <VoiceRangeSelector
+                    rangeKind={prefs.rangeKind}
+                    surahNumber={prefs.surahNumber}
+                    fromAyah={prefs.fromAyah}
+                    toAyah={prefs.toAyah}
+                    pageNumber={prefs.pageNumber}
+                    useArabicIndic={useArabicIndic}
+                    disabled={sessionActive && isListening}
+                    onChange={(patch) => onUpdatePrefs(patch)}
+                  />
+                </div>
+
+                {/* 2. طريقة الإخفاء */}
+                <div className="space-y-2">
+                  <span className="text-sm font-medium text-ink block">٢. طريقة الإخفاء</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={!prefs.showFirstWordStarter}
+                      onClick={() => onUpdatePrefs({showFirstWordStarter: false})}
+                      className={`min-h-[52px] rounded-xl border cursor-pointer ${
+                        !prefs.showFirstWordStarter
+                          ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
+                          : 'border-hairline bg-canvas text-ink-secondary'
+                      }`}
+                    >
+                      إخفاء كامل
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={prefs.showFirstWordStarter}
+                      onClick={() => onUpdatePrefs({showFirstWordStarter: true})}
+                      className={`min-h-[52px] rounded-xl border cursor-pointer ${
+                        prefs.showFirstWordStarter
+                          ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
+                          : 'border-hairline bg-canvas text-ink-secondary'
+                      }`}
+                    >
+                      أول كلمة مساعدة
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3. سرعة الحصري */}
+                <div className="space-y-2">
+                  <span className="text-sm font-medium text-ink block">٣. سرعة الحصري</span>
+                  <p className="text-[11px] text-ink-muted">القارئ: {HUSARY_MUALLIM_LABEL_AR}</p>
                   <div className="grid grid-cols-2 gap-2">
                     {(
                       [
-                        ['blank', 'فراغ خالص — صفحة بيضاء'],
-                        ['guides', 'خطوط إرشادية باهتة'],
+                        [1.0, 'عادي', '1.0x'],
+                        [0.85, 'أبطأ', '0.85x'],
                       ] as const
-                    ).map(([val, label]) => (
+                    ).map(([spd, labelAr, rateLabel]) => (
                       <button
-                        key={val}
+                        key={spd}
                         type="button"
-                        onClick={() => onUpdatePrefs({revealStyle: val})}
-                        className={`min-h-[48px] px-3 rounded-xl border cursor-pointer ${
-                          prefs.revealStyle === val
+                        aria-pressed={prefs.playbackRate === spd}
+                        onClick={() => onUpdatePrefs({playbackRate: spd})}
+                        className={`min-h-[52px] rounded-xl border inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                          prefs.playbackRate === spd
                             ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
                             : 'border-hairline bg-canvas text-ink-secondary'
                         }`}
                       >
-                        {label}
+                        <span>{labelAr}</span>
+                        <span dir="ltr" className="bidi-ltr tabular-nums">{rateLabel}</span>
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={prefs.showAyahNumbers}
-                  onClick={() => onUpdatePrefs({showAyahNumbers: !prefs.showAyahNumbers})}
-                  className={`w-full min-h-[48px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
-                    prefs.showAyahNumbers
-                      ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
-                      : 'border-hairline bg-canvas text-ink-secondary'
-                  }`}
-                >
-                  <span>إظهار أرقام الآيات</span>
-                  <span>{prefs.showAyahNumbers ? 'مفعّل' : 'متوقف'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={prefs.showFirstWordStarter}
-                  onClick={() =>
-                    onUpdatePrefs({showFirstWordStarter: !prefs.showFirstWordStarter})
-                  }
-                  className={`w-full min-h-[48px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
-                    prefs.showFirstWordStarter
-                      ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
-                      : 'border-hairline bg-canvas text-ink-secondary'
-                  }`}
-                >
-                  <span>إظهار أول كلمة لكل آية كبداية</span>
-                  <span>{prefs.showFirstWordStarter ? 'مفعّل' : 'متوقف'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={prefs.autoRepeatOnTwoHelps}
-                  onClick={() =>
-                    onUpdatePrefs({autoRepeatOnTwoHelps: !prefs.autoRepeatOnTwoHelps})
-                  }
-                  className={`w-full min-h-[48px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
-                    prefs.autoRepeatOnTwoHelps
-                      ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
-                      : 'border-hairline bg-canvas text-ink-secondary'
-                  }`}
-                >
-                  <span>إعادة الآية تلقائياً عند الاستعانة بأكثر من كلمتين</span>
-                  <span>{prefs.autoRepeatOnTwoHelps ? 'مفعّل' : 'متوقف'}</span>
-                </button>
-
-                <label className="block space-y-1.5">
-                  <span className="text-ink font-medium">القارئ لزر «استمع»</span>
-                  <select
-                    value={prefs.reciterId}
-                    onChange={(e) => onUpdatePrefs({reciterId: e.target.value})}
-                    className="min-h-[48px] w-full rounded-xl border border-hairline bg-canvas px-3 text-[16px] sm:text-sm text-ink"
-                  >
-                    {syncedReciters.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.nameAr} — {r.styleAr}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block space-y-1.5">
-                  <span className="text-ink font-medium">لهجة محرك التعرّف</span>
-                  <select
-                    value={prefs.locale}
-                    onChange={(e) => onUpdatePrefs({locale: e.target.value as SpeechLocale})}
-                    className="min-h-[48px] w-full rounded-xl border border-hairline bg-canvas px-3 text-[16px] sm:text-sm text-ink"
-                  >
-                    <option value="ar-SA">العربية الفصحى (ar-SA)</option>
-                    <option value="ar-EG">العربية المصرية (ar-EG)</option>
-                  </select>
-                </label>
-
+                {/* 4. الخيارات الذكية */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-ink font-medium">فاصل الصدى بعد صوت الشيخ</span>
-                    <span dir="ltr" className="bidi-ltr text-accent tabular-nums">
-                      {prefs.echoBufferMs}ms
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={250}
-                    max={700}
-                    step={25}
-                    value={prefs.echoBufferMs}
-                    onChange={(e) => onUpdatePrefs({echoBufferMs: Number(e.target.value)})}
-                    className="midad-slider w-full cursor-pointer"
-                  />
+                  <span className="text-sm font-medium text-ink block">٤. الخيارات الذكية</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={prefs.smartGuidanceEnabled}
+                    onClick={() =>
+                      onUpdatePrefs({smartGuidanceEnabled: !prefs.smartGuidanceEnabled})
+                    }
+                    className={`w-full min-h-[52px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
+                      prefs.smartGuidanceEnabled
+                        ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
+                        : 'border-hairline bg-canvas text-ink-secondary'
+                    }`}
+                  >
+                    <span>التوجيه الصوتي والاهتزاز</span>
+                    <span>{prefs.smartGuidanceEnabled ? 'مفعّل' : 'متوقف'}</span>
+                  </button>
                 </div>
 
-                <MicTestPanel
-                  locale={prefs.locale}
-                  onBeforeStart={() => {
-                    if (sessionActiveRef.current) {
-                      engineRef.current?.pause();
-                      setSessionActive(false);
-                      sessionActiveRef.current = false;
-                    }
-                  }}
-                />
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetRevealState(ayahs, prefs.showFirstWordStarter);
-                    setSettingsOpen(false);
-                  }}
-                  className="w-full min-h-[48px] rounded-xl border border-hairline-strong bg-canvas text-ink inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <RotateCcw size={15} strokeWidth={1.5} />
-                  <span>إعادة إخفاء النطاق بالكامل</span>
-                </button>
+                {/* Quiet Bottom Utilities */}
+                <div className="pt-3 border-t border-hairline space-y-2.5">
+                  <MicTestPanel
+                    locale="ar-SA"
+                    onBeforeStart={() => {
+                      if (sessionActiveRef.current) {
+                        engineRef.current?.pause();
+                        setSessionActive(false);
+                        sessionActiveRef.current = false;
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetRevealState(ayahs, prefs.showFirstWordStarter);
+                      setSettingsOpen(false);
+                    }}
+                    className="w-full min-h-[48px] rounded-xl border border-hairline-strong bg-canvas text-ink inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <RotateCcw size={15} strokeWidth={1.5} />
+                    <span>إعادة إخفاء النطاق بالكامل</span>
+                  </button>
+                </div>
               </div>
             </motion.div>
           </div>

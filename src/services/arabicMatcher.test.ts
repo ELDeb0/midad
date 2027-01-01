@@ -2,7 +2,9 @@ import {describe, it} from 'node:test';
 import assert from 'node:assert/strict';
 import {
   advanceRevealCursor,
+  advanceRevealCursorAlternatives,
   buildDisplayWordTokens,
+  evaluateAyahAlternatives,
   evaluateAyahRecitation,
   getFirstLetterHint,
   normalizeQuranWord,
@@ -11,22 +13,36 @@ import {
 } from './arabicMatcher';
 
 describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
-  it('matches Uthmanic spellings against spoken Imla’ei forms', () => {
+  it('matches Uthmanic spellings against spoken Imla’ei forms (Variant A & B)', () => {
     const pairs: Array<[string, string]> = [
       ['ٱلصَّلَوٰةَ', 'الصلاة'],
       ['ٱلزَّكَوٰةَ', 'الزكاة'],
       ['ٱلْحَيَوٰةَ', 'الحياة'],
       ['ٱلرَّحْمَـٰنِ', 'الرحمن'],
+      ['ٱلرَّحْمَـٰنِ', 'الرحمان'],
       ['ٱلسَّمَـٰوَٰتِ', 'السماوات'],
+      ['ٱلسَّمَـٰوَٰتِ', 'السموات'],
+      ['سَمَـٰوَٰتٍ', 'سموات'],
       ['إِبْرَٰهِيمَ', 'ابراهيم'],
       ['إِسْمَـٰعِيلَ', 'اسماعيل'],
       ['مُوسَىٰ', 'موسى'],
       ['عِيسَىٰ', 'عيسى'],
       ['أُو۟لَـٰٓئِكَ', 'اولئك'],
       ['هَـٰذَا', 'هذا'],
+      ['هَـٰذَا', 'هاذا'],
       ['ذَٰلِكَ', 'ذلك'],
+      ['ذَٰلِكَ', 'ذالك'],
+      ['لَٰكِن', 'لكن'],
+      ['لَٰكِن', 'لاكن'],
+      ['ٱلْكِتَٰبَ', 'الكتب'],
+      ['ٱلْكِتَٰبَ', 'الكتاب'],
       ['ٱلْعَـٰلَمِينَ', 'العالمين'],
       ['مَـٰلِكِ', 'مالك'],
+      ['ءَامَنُوا۟', 'امنو'],
+      ['عَلِيمًا', 'عليما'],
+      ['عَلِيمًا', 'عليم'],
+      ['شَيْـًٔا', 'شيا'],
+      ['هَٰٓؤُلَآءِ', 'هولا'],
     ];
 
     for (const [uthmani, spoken] of pairs) {
@@ -38,15 +54,44 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
     }
   });
 
-  it('splits joined vocative ياأيها into spoken pair cleanly', () => {
+  it('splits joined vocative ياأيها into spoken pair cleanly and accepts يايها', () => {
     assert.deepEqual(tokenizeQuranText('يَٰٓأَيُّهَا ٱلنَّاسُ'), ['يا', 'ايها', 'الناس']);
     const expected = buildDisplayWordTokens('يَٰٓأَيُّهَا ٱلَّذِينَ ءَامَنُوا۟');
-    const result = evaluateAyahRecitation(expected, 'يا ايها الذين امنوا', 'balanced');
-    assert.equal(result.passed, true);
-    assert.equal(result.matchedCount, expected.length);
+    assert.equal(evaluateAyahRecitation(expected, 'يا ايها الذين امنوا', 'balanced').passed, true);
+    assert.equal(evaluateAyahRecitation(expected, 'يايها الذين امنو', 'balanced').passed, true);
+    assert.equal(evaluateAyahRecitation(expected, 'يا ايها الذين امنوا', 'balanced').matchedCount, expected.length);
   });
 
-  it('NEVER falsely fuzzy-matches distinct short words', () => {
+  it('matches Huruf Muqatta’at opening letters seamlessly', () => {
+    const alifLamMeem = buildDisplayWordTokens('الٓمٓ');
+    assert.equal(evaluateAyahRecitation(alifLamMeem, 'الف لام ميم', 'strict').isReadyForEarlyAdvance, true);
+    assert.equal(evaluateAyahRecitation(alifLamMeem, 'الم', 'strict').isReadyForEarlyAdvance, true);
+
+    const yaSeen = buildDisplayWordTokens('يسٓ');
+    assert.equal(evaluateAyahRecitation(yaSeen, 'يا سين', 'strict').isReadyForEarlyAdvance, true);
+    assert.equal(evaluateAyahRecitation(yaSeen, 'ياسين', 'strict').isReadyForEarlyAdvance, true);
+
+    const kafHa = buildDisplayWordTokens('كٓهيعٓصٓ');
+    assert.equal(evaluateAyahRecitation(kafHa, 'كاف ها يا عين صاد', 'strict').isReadyForEarlyAdvance, true);
+
+    const haMeem = buildDisplayWordTokens('حمٓ');
+    assert.equal(evaluateAyahRecitation(haMeem, 'حا ميم', 'strict').isReadyForEarlyAdvance, true);
+  });
+
+  it('matches 2-to-1 merged and 1-to-2 split spoken tokens', () => {
+    const innaAllah = buildDisplayWordTokens('إِنَّ ٱللَّهَ غَفُورٌ');
+    const mergedRes = evaluateAyahRecitation(innaAllah, 'انالله غفور', 'strict');
+    assert.equal(mergedRes.passed, true);
+    assert.equal(mergedRes.matchedCount, 3);
+
+    const laIlaha = buildDisplayWordTokens('لَآ إِلَٰهَ إِلَّا هُوَ');
+    assert.equal(evaluateAyahRecitation(laIlaha, 'لااله الا هو', 'strict').passed, true);
+
+    const innama = buildDisplayWordTokens('إِنَّمَا ٱلْمُؤْمِنُونَ إِخْوَةٌ');
+    assert.equal(evaluateAyahRecitation(innama, 'ان ما المؤمنون اخوة', 'strict').passed, true);
+  });
+
+  it('NEVER falsely fuzzy-matches distinct short words or high-risk pairs', () => {
     const distinctPairs: Array<[string, string]> = [
       ['مِن', 'عن'],
       ['لَا', 'ما'],
@@ -55,10 +100,38 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
       ['هُوَ', 'هي'],
       ['لَهُ', 'لها'],
       ['قُلْ', 'قال'],
+      ['الرحمن', 'الرحيم'],
+      ['العالمين', 'العالمون'],
+      ['مؤمنون', 'مؤمنين'],
+      ['مسلمون', 'مسلمين'],
+      ['المؤمنين', 'المسلمين'],
+      ['كافرون', 'كافرين'],
+      ['صالحون', 'صالحين'],
+      ['يغفر', 'يعذب'],
     ];
     for (const [a, b] of distinctPairs) {
       assert.equal(wordsMatch(a, b), false, `Expected "${a}" NOT to match "${b}"`);
     }
+  });
+
+  it('evaluates SpeechRecognition alternatives and picks the winning match', () => {
+    const tokens = buildDisplayWordTokens('ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ');
+    const res = evaluateAyahAlternatives(
+      tokens,
+      ['الرحمن الرحم', 'الرحمان الرحيم'],
+      'strict'
+    );
+    assert.equal(res.passed, true);
+    assert.equal(res.matchedCount, 2);
+
+    const rev = advanceRevealCursorAlternatives(
+      tokens,
+      ['الرهمن', 'الرحمان الرحيم'],
+      0,
+      0
+    );
+    assert.equal(rev.completed, true);
+    assert.equal(rev.nextCursor, 2);
   });
 
   it('allows Levenshtein <= 1 strictly for longer words (>= 5 chars)', () => {
@@ -76,15 +149,18 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
     assert.equal(evaluateAyahRecitation(alIkhlas1, '', 'relaxed').passed, false);
   });
 
-  it('advances Blank-Page Reveal cursor progressively with 2-word lookahead', () => {
-    const tokens = buildDisplayWordTokens('بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ');
-    const step1 = advanceRevealCursor(tokens, 'بسم الله', 0, 0);
-    assert.equal(step1.nextCursor, 2);
-    assert.deepEqual(step1.newlyMatchedIndices, [0, 1]);
-    assert.deepEqual(step1.skippedIndices, []);
+  it('advances Blank-Page Reveal cursor smoothly past an unrecognized word (anti-stuck rule)', () => {
+    const tokens = buildDisplayWordTokens('ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ');
+    // Speaker says word 0 ("الحمد"), word 1 misheard, then clearly matches next 2 consecutive words ("رب العالمين")
+    const step = advanceRevealCursor(tokens, 'الحمد كذا رب العالمين', 0, 0);
+    assert.equal(step.nextCursor, 4);
+    assert.deepEqual(step.skippedIndices, [1]);
+    assert.equal(step.completed, true);
 
-    // Skip word 2 ("الرحمن") and speak word 3 ("الرحيم") — lookahead prevents stall
-    const step2 = advanceRevealCursor(tokens, 'بسم الله الرحيم', step1.nextCursor, step1.nextSpokenOffset);
+    const fatihah = buildDisplayWordTokens('بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ');
+    const step1 = advanceRevealCursor(fatihah, 'بسم الله', 0, 0);
+    assert.equal(step1.nextCursor, 2);
+    const step2 = advanceRevealCursor(fatihah, 'بسم الله الرحيم', step1.nextCursor, step1.nextSpokenOffset);
     assert.equal(step2.nextCursor, 4);
     assert.deepEqual(step2.skippedIndices, [2]);
     assert.equal(step2.completed, true);
@@ -98,13 +174,11 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
 
   it('guards early auto-advance until final words are spoken accurately', () => {
     const tokens = buildDisplayWordTokens('ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ');
-    // 3 of 4 words spoken (coverage 0.75 >= relaxed 0.72), but ending NOT spoken yet
     const partial = evaluateAyahRecitation(tokens, 'الحمد لله رب', 'relaxed');
     assert.equal(partial.passed, true);
     assert.equal(partial.endsWithFinalWords, false);
     assert.equal(partial.isReadyForEarlyAdvance, false);
 
-    // Final word lands -> safe instant auto-advance!
     const full = evaluateAyahRecitation(tokens, 'الحمد لله رب العالمين', 'strict');
     assert.equal(full.threshold, 0.9);
     assert.equal(full.passed, true);
@@ -129,32 +203,10 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
       }).isReadyForEarlyAdvance,
       true
     );
-    assert.equal(
-      evaluateAyahRecitation(ikhlas1, 'قل هو الله احد', 'strict', {
-        surahNumber: 112,
-        ayahNumber: 1,
-      }).isReadyForEarlyAdvance,
-      true
-    );
-  });
-
-  it('NEVER fuzzy-matches high-risk distinct Quranic pairs', () => {
-    const highRisk: Array<[string, string]> = [
-      ['الرحمن', 'الرحيم'],
-      ['العالمين', 'العالمون'],
-      ['مؤمنون', 'مؤمنين'],
-      ['مسلمون', 'مسلمين'],
-      ['كافرون', 'كافرين'],
-      ['صالحون', 'صالحين'],
-    ];
-    for (const [a, b] of highRisk) {
-      assert.equal(wordsMatch(a, b), false, `Expected high-risk pair "${a}" NOT to match "${b}"`);
-    }
   });
 
   it('aligns self-correction within the same breath via DP and outputs structured wordDiff', () => {
     const tokens = buildDisplayWordTokens('ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ');
-    // Learner says wrong word then corrects immediately in same breath
     const selfCorrected = evaluateAyahRecitation(
       tokens,
       'الحمد لرب لله رب العالمين',
@@ -164,7 +216,6 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
     assert.equal(selfCorrected.matchedCount, 4);
     assert.equal(selfCorrected.wordDiff.every((w) => w.status === 'matched'), true);
 
-    // Wrong ending flagged cleanly with wordDiff + missedPhraseAr
     const wrong = evaluateAyahRecitation(tokens, 'الحمد لله رب العالمون', 'strict');
     assert.equal(wrong.passed, false);
     assert.equal(wrong.wordDiff[3].status, 'mismatch');

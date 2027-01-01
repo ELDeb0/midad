@@ -39,7 +39,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|sw\\.js|sw-notifications\\.js|registerSW\\.js|workbox-|manifest\\.webmanifest|sitemap\\.xml|robots\\.txt|llms\\.txt|llms-full\\.txt|.*\\.(?:js|mjs|css|woff2?|ttf|eot|json|png|jpe?g|svg|webp|ico|xml|txt)).*)",
+      "source": "/((?!api/|assets/|sw\\.js$|sw-notifications\\.js$|registerSW\\.js$|workbox-|manifest\\.webmanifest$|sitemap\\.xml$|robots\\.txt$|llms\\.txt$|llms-full\\.txt$|.*\\.(?:js|mjs|css|woff2?|ttf|eot|json|png|jpe?g|svg|webp|ico|xml|txt)$).*)",
       "destination": "/index.html"
     }
   ]

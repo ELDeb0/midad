@@ -3,9 +3,11 @@ import {AnimatePresence, motion} from 'framer-motion';
 import {
   BookMarked,
   Check,
+  ChevronDown,
   ChevronLeft,
   Eye,
   EyeOff,
+  Lightbulb,
   Mic,
   MicOff,
   Pause,
@@ -17,18 +19,22 @@ import {
 } from 'lucide-react';
 import {audioEngine, quranRepository} from '../../../services';
 import {
-  LONG_AYAH_WORD_THRESHOLD,
   buildDisplayWordTokens,
-  evaluateAyahRecitation,
+  evaluateAyahAlternatives,
   getFirstLetterHint,
-  type MatchSensitivity,
   type WordDiffItem,
 } from '../../../services/arabicMatcher';
-import {MicTestPanel} from './MicTestPanel';
+import {
+  chunkLongAyahText,
+  computeBreathingPauseMs,
+  loadAndSegmentAyahAudio,
+  type CachedAyahSegmentation,
+  type EchoPausePreset,
+  type SegmentedAyahChunk,
+} from '../../../services/ayahChunker';
 import {
   VoiceRecitationEngine,
   isSpeechRecognitionSupported,
-  type SpeechLocale,
   type VoiceEngineSnapshot,
 } from '../../../services/voiceRecitationEngine';
 import type {AyahRecord, KhatmaPlanRecord} from '../../../types';
@@ -40,14 +46,16 @@ import {
 } from '../../khatma/utils/khatmaVoiceSync';
 import {hifzRepository} from '../services/hifzRepository';
 import {
+  HUSARY_MUALLIM_LABEL_AR,
   buildVoicePracticeQueue,
-  getSyncedHifzReciters,
   loadHifzPagesRange,
   loadHifzRangeAyahs,
-  resolveAyahAudioUrls,
+  resolveHusaryMuallimUrls,
   saveEchoCheckpoint,
   type VoiceHifzPreferences,
 } from '../utils/voiceHifzPrefs';
+import {MicTestPanel} from './MicTestPanel';
+import {VoiceRangeSelector} from './VoiceRangeSelector';
 
 interface EchoHifzViewProps {
   prefs: VoiceHifzPreferences;
@@ -61,24 +69,50 @@ interface EchoHifzViewProps {
   onToast?: (msg: string) => void;
 }
 
-const SPEED_OPTIONS: ReadonlyArray<VoiceHifzPreferences['playbackRate']> = [
-  0.75, 0.85, 1.0, 1.15,
-];
+const REPEAT_OPTIONS: ReadonlyArray<1 | 2 | 3 | 5> = [1, 2, 3, 5];
 
-function stateLabelAr(state: VoiceEngineSnapshot['state']): string {
+function triggerGentleHaptic(pattern: number | number[] = 18): void {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // Safe no-op where vibration is restricted
+    }
+  }
+}
+
+function stateLabelAr(
+  state: VoiceEngineSnapshot['state'],
+  isChunked: boolean,
+  isFullConnectPass: boolean,
+  breathingPauseLeftSec: number | null
+): string {
+  if (breathingPauseLeftSec !== null && breathingPauseLeftSec > 0) {
+    return isChunked
+      ? 'وقفة تنفّس — ردّد المقطع الآن'
+      : 'وقفة تنفّس — ردّد الآية الآن';
+  }
   switch (state) {
     case 'sheikh_reciting':
-      return 'استمع إلى تلاوة الشيخ';
+      return isFullConnectPass
+        ? 'استمع للآية كاملة للربط'
+        : isChunked
+          ? 'استمع للمقطع بصوت الحصري'
+          : 'استمع لتلاوة الشيخ الحصري';
     case 'starting_mic':
       return 'يُهيَّأ الميكروفون...';
     case 'listening':
-      return 'دورك الآن — ردّد الآية بصوت واضح';
+      return isChunked
+        ? 'دورك الآن — ردّد المقطع بصوت واضح'
+        : 'دورك الآن — ردّد الآية بصوت واضح';
     case 'evaluating':
       return 'جارٍ مطابقة الكلمات...';
     case 'feedback_correct':
-      return 'أحسنت — انتقال تلقائي';
+      return isChunked && !isFullConnectPass
+        ? 'أحسنت — ننتقل للمقطع التالي'
+        : 'أحسنت — انتقال تلقائي';
     case 'feedback_retry':
-      return 'لنعد الآية معاً بهدوء';
+      return isChunked ? 'لنعد المقطع معاً بهدوء' : 'لنعد الآية معاً بهدوء';
     case 'paused':
       return 'الجلسة متوقفة مؤقتاً';
     case 'range_complete':
@@ -86,18 +120,21 @@ function stateLabelAr(state: VoiceEngineSnapshot['state']): string {
     case 'unsupported_or_error':
       return 'الوضع اليدوي متاح بدون ميكروفون';
     default:
-      return 'جاهز لبدء التلقين';
+      return 'جاهز لبدء الترديد';
   }
 }
 
 /**
- * Mode 1: التلقين الصوتي | Streamlined Voice-Guided Echo Mode.
- * Features:
- * - Instant early auto-advance (~180ms interim check) once coverage + final word(s) pass
- * - Smart Basmala handling at Surah start & generous long-ayah waqf silence windows
- * - Strict acoustic echo guard (mic aborted BEFORE Sheikh audio, +350ms post-audio buffer)
- * - Strictly opt-in Khatma sync (zero double-counting on repeats)
- * - Progressive disclosure: serene focused stage + tidy collapsible Settings sheet
+ * Mode 1: الترديد والتلقين | Simplified Voice-Guided Echo Mode.
+ *
+ * Key guarantees:
+ * - Locked EXCLUSIVELY to Sheikh Mahmoud Khalil Al-Husary — المصحف المعلم
+ *   (zero reciter dropdown, verified primary + QuranicAudio mirror HTTPS streams).
+ * - Automatic Quranic Waqf + real-waveform RMS breath-silence chunking on long ayahs
+ *   with clean 15ms fades, generous breathing pauses, and a final full-ayah connective pass.
+ * - Multi-alternative SpeechRecognition evaluation (maxAlternatives = 3) with dual Uthmanic
+ *   normalization, Huruf Muqatta'at, token merge/split, and collapsible "ماذا سمع الميكروفون؟".
+ * - Calm, decluttered Settings sheet with strictly <= 5 primary controls.
  */
 export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   prefs,
@@ -116,7 +153,17 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   const [khatmaPortionDone, setKhatmaPortionDone] = useState(false);
   const [loadingRange, setLoadingRange] = useState(false);
   const [rangeError, setRangeError] = useState<string | null>(null);
+  const [audioLoadError, setAudioLoadError] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsOpen]);
   const [manualMode, setManualMode] = useState(() => !isSpeechRecognitionSupported());
 
   const [queue, setQueue] = useState<string[]>([]);
@@ -128,6 +175,8 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   const [liveTotalWords, setLiveTotalWords] = useState(0);
   const [lastWordDiff, setLastWordDiff] = useState<WordDiffItem[] | null>(null);
   const [lastMissedPhraseAr, setLastMissedPhraseAr] = useState<string | null>(null);
+  const [lastHeardText, setLastHeardText] = useState('');
+  const [showHeardDebug, setShowHeardDebug] = useState(false);
   const [hintVisible, setHintVisible] = useState(false);
   const [assertiveAnnouncement, setAssertiveAnnouncement] = useState('');
   const [politeAnnouncement, setPoliteAnnouncement] = useState('');
@@ -136,7 +185,13 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     toPage: number;
   } | null>(null);
 
-  const syncedReciters = useMemo(() => getSyncedHifzReciters(), []);
+  // Long-ayah chunking state
+  const [activeChunks, setActiveChunks] = useState<SegmentedAyahChunk[] | null>(null);
+  const [chunkIdx, setChunkIdx] = useState(0);
+  const [isFullConnectPass, setIsFullConnectPass] = useState(false);
+  const [breathingPauseSec, setBreathingPauseSec] = useState<number | null>(null);
+  const [breathingPauseTotalSec, setBreathingPauseTotalSec] = useState<number>(0);
+
   const engineRef = useRef<VoiceRecitationEngine | null>(null);
   const [engineSnap, setEngineSnap] = useState<VoiceEngineSnapshot | null>(null);
 
@@ -150,18 +205,24 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     return khatmaPlans.find((p) => p.isActive) ?? khatmaPlans[0] ?? null;
   }, [khatmaPlans, prefs.khatmaLinkEnabled, prefs.linkedKhatmaPlanId]);
 
-  // Refs so async speech callbacks always read fresh state
+  // Refs so async speech/audio callbacks always read fresh state
   const prefsRef = useRef(prefs);
   const ayahsMapRef = useRef<Map<string, AyahRecord>>(new Map());
   const pageLastKeysRef = useRef<Set<string>>(new Set());
   const linkedPlanRef = useRef<KhatmaPlanRecord | null>(null);
   const queueRef = useRef<string[]>([]);
   const queueIdxRef = useRef(0);
+  const chunkSegRef = useRef<CachedAyahSegmentation | null>(null);
+  const chunkIdxRef = useRef(0);
+  const fullConnectPassRef = useRef(false);
   const retriesRef = useRef(0);
   const sessionActiveRef = useRef(false);
   const manualModeRef = useRef(manualMode);
   const earlyAdvanceFiredRef = useRef(false);
   const interimDebounceRef = useRef<number | null>(null);
+  const pauseTimerRef = useRef<number | null>(null);
+  const pauseIntervalRef = useRef<number | null>(null);
+  const chunkAbortRef = useRef<AbortController | null>(null);
   const lastMissedPhraseRef = useRef<string | null>(null);
   const lastTriggerRef = useRef(externalStartTrigger);
 
@@ -185,23 +246,29 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   const activeAyah = activeAyahKey ? ayahsByKey.get(activeAyahKey) ?? null : null;
   const activeSurahMeta = activeAyah ? quranRepository.getSurahMeta(activeAyah.surahNumber) : null;
 
-  // Repeat progress for current ayah (e.g. "2 من 3")
+  const activePhraseText = useMemo(() => {
+    if (!activeAyah) return '';
+    if (activeChunks && !isFullConnectPass && activeChunks[chunkIdx]) {
+      return activeChunks[chunkIdx].text;
+    }
+    return activeAyah.textUthmani;
+  }, [activeAyah, activeChunks, chunkIdx, isFullConnectPass]);
+
+  const isCurrentChunked = Boolean(activeChunks && activeChunks.length > 1 && !isFullConnectPass);
+
+  // Repeat progress for current ayah (e.g. "تكرار ٢ من ٣")
   const activeRepeatMeta = useMemo(() => {
     if (!activeAyahKey || queue.length === 0 || prefs.eachAyahRepeats <= 1) return null;
-    let totalForCurrent = 0;
-    let currentNum = 0;
-    // Count contiguous block around queueIdx
     let start = queueIdx;
     while (start > 0 && queue[start - 1] === activeAyahKey) start -= 1;
     let end = queueIdx;
     while (end < queue.length - 1 && queue[end + 1] === activeAyahKey) end += 1;
-    totalForCurrent = end - start + 1;
-    currentNum = queueIdx - start + 1;
+    const totalForCurrent = end - start + 1;
+    const currentNum = queueIdx - start + 1;
     if (totalForCurrent <= 1) return null;
     return {current: currentNum, total: totalForCurrent};
   }, [activeAyahKey, prefs.eachAyahRepeats, queue, queueIdx]);
 
-  // Reset tomorrow override when unlinking/changing Khatma
   useEffect(() => {
     setTomorrowOverrideRange(null);
     setKhatmaPortionDone(false);
@@ -217,7 +284,34 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     }
   }, []);
 
-  // Load selected range offline-first (supports Khatma multi-page + cross-surah!)
+  const clearInterimDebounce = useCallback(() => {
+    if (interimDebounceRef.current !== null) {
+      window.clearTimeout(interimDebounceRef.current);
+      interimDebounceRef.current = null;
+    }
+  }, []);
+
+  const clearBreathingTimers = useCallback(() => {
+    if (pauseTimerRef.current !== null) {
+      window.clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
+    }
+    if (pauseIntervalRef.current !== null) {
+      window.clearInterval(pauseIntervalRef.current);
+      pauseIntervalRef.current = null;
+    }
+    setBreathingPauseSec(null);
+    setBreathingPauseTotalSec(0);
+  }, []);
+
+  const abortChunkFetch = useCallback(() => {
+    if (chunkAbortRef.current) {
+      chunkAbortRef.current.abort();
+      chunkAbortRef.current = null;
+    }
+  }, []);
+
+  // Load selected range offline-first (supports Khatma multi-page + cross-surah)
   useEffect(() => {
     let active = true;
     setLoadingRange(true);
@@ -231,11 +325,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
         const toP = tomorrowOverrideRange?.toPage ?? portion.toPage;
         const res = await loadHifzPagesRange(fromP, toP);
         if (!active) return;
-        setKhatmaPortion({
-          ...portion,
-          fromPage: res.fromPage,
-          toPage: res.toPage,
-        });
+        setKhatmaPortion({...portion, fromPage: res.fromPage, toPage: res.toPage});
         setPageLastAyahKeys(res.pageLastAyahKeys);
         setAyahs(res.ayahs);
         if (res.ayahs.length === 0) {
@@ -253,8 +343,6 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
         pageNumber: prefs.pageNumber,
       });
       if (!active) return;
-
-      // Build last-ayah-of-page map for single/custom/page ranges too
       const lastMap = new Map<number, string>();
       for (const ay of res.ayahs) lastMap.set(ay.pageNumber, ay.ayahKey);
       setPageLastAyahKeys(new Set(lastMap.values()));
@@ -287,20 +375,12 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     tomorrowOverrideRange,
   ]);
 
-  const clearInterimDebounce = useCallback(() => {
-    if (interimDebounceRef.current !== null) {
-      window.clearTimeout(interimDebounceRef.current);
-      interimDebounceRef.current = null;
-    }
-  }, []);
-
-  // Refs for recursive step functions
-  const runAyahStepRef = useRef<(idx: number, rateOverride?: number) => Promise<void>>(
-    async () => {}
-  );
-  const evaluateTurnRef = useRef<(transcript: string, isInterimCheck?: boolean) => Promise<void>>(
-    async () => {}
-  );
+  const runAyahStepRef = useRef<
+    (idx: number, opts?: {chunkIndex?: number; fullConnectPass?: boolean; rateOverride?: number}) => Promise<void>
+  >(async () => {});
+  const evaluateTurnRef = useRef<
+    (transcript: string, alternatives: string[], isInterimCheck?: boolean) => Promise<void>
+  >(async () => {});
 
   // Instantiate shared engine once
   useEffect(() => {
@@ -320,21 +400,25 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           announce(snap.announcementAr, urgent);
         }
       },
-      onTranscript: (combined) => {
+      onTranscript: (combined, _finalText, _interimText, alternatives) => {
+        if (combined) setLastHeardText(combined);
         if (!sessionActiveRef.current || manualModeRef.current || earlyAdvanceFiredRef.current) {
           return;
         }
         clearInterimDebounce();
+        const alts = alternatives && alternatives.length > 0 ? alternatives : [combined];
         interimDebounceRef.current = window.setTimeout(() => {
           interimDebounceRef.current = null;
           if (!sessionActiveRef.current || earlyAdvanceFiredRef.current) return;
-          void evaluateTurnRef.current(combined, true);
+          void evaluateTurnRef.current(combined, alts, true);
         }, 180);
       },
-      onListeningTimeout: (transcript) => {
+      onListeningTimeout: (transcript, alternatives) => {
         clearInterimDebounce();
+        if (transcript) setLastHeardText(transcript);
         if (earlyAdvanceFiredRef.current) return;
-        void evaluateTurnRef.current(transcript, false);
+        const alts = alternatives && alternatives.length > 0 ? alternatives : [transcript];
+        void evaluateTurnRef.current(transcript, alts, false);
       },
     });
     engineRef.current = engine;
@@ -343,39 +427,111 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     const onVisibility = () => {
       if (document.visibilityState !== 'visible') {
         clearInterimDebounce();
+        clearBreathingTimers();
+        abortChunkFetch();
         engine.pause();
         setSessionActive(false);
+        sessionActiveRef.current = false;
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       clearInterimDebounce();
+      clearBreathingTimers();
+      abortChunkFetch();
       document.removeEventListener('visibilitychange', onVisibility);
       engine.dispose();
       engineRef.current = null;
     };
-  }, [announce, clearInterimDebounce]);
+  }, [abortChunkFetch, announce, clearBreathingTimers, clearInterimDebounce]);
 
-  // Keep engine configuration synced with user prefs
+  // Keep engine synced with unified smart guidance toggle + optimal baked defaults
   useEffect(() => {
     engineRef.current?.configure({
-      locale: prefs.locale,
-      echoBufferMs: prefs.echoBufferMs,
-      chimesEnabled: prefs.chimesEnabled,
-      voiceGuidanceEnabled: prefs.voiceGuidanceEnabled,
+      locale: 'ar-SA',
+      echoBufferMs: 400,
+      chimesEnabled: prefs.smartGuidanceEnabled,
+      voiceGuidanceEnabled: prefs.smartGuidanceEnabled,
     });
-  }, [prefs.locale, prefs.echoBufferMs, prefs.chimesEnabled, prefs.voiceGuidanceEnabled]);
+  }, [prefs.smartGuidanceEnabled]);
 
-  const handlePassedAyah = useCallback(
+  const waitBreathingPause = useCallback(
+    (pauseMs: number): Promise<boolean> => {
+      clearBreathingTimers();
+      const totalSec = Math.max(1, Math.ceil(pauseMs / 1000));
+      setBreathingPauseTotalSec(totalSec);
+      setBreathingPauseSec(totalSec);
+
+      return new Promise((resolve) => {
+        const startedAt = Date.now();
+        pauseIntervalRef.current = window.setInterval(() => {
+          if (!sessionActiveRef.current) {
+            clearBreathingTimers();
+            resolve(false);
+            return;
+          }
+          const left = Math.max(0, Math.ceil((pauseMs - (Date.now() - startedAt)) / 1000));
+          setBreathingPauseSec(left);
+        }, 250);
+
+        pauseTimerRef.current = window.setTimeout(() => {
+          clearBreathingTimers();
+          resolve(sessionActiveRef.current);
+        }, pauseMs);
+      });
+    },
+    [clearBreathingTimers]
+  );
+
+  const handlePassedStep = useCallback(
     async (ayah: AyahRecord, idx: number, skipVoiceFeedback = false) => {
       const engine = engineRef.current;
       clearInterimDebounce();
+      clearBreathingTimers();
       setConsecutiveRetries(0);
+      retriesRef.current = 0;
       setLastWordDiff(null);
       setLastMissedPhraseAr(null);
       lastMissedPhraseRef.current = null;
       setHintVisible(false);
+      if (prefsRef.current.smartGuidanceEnabled) triggerGentleHaptic(18);
+
+      // If currently practicing a chunk inside a long ayah, advance to next chunk or final connective pass!
+      const seg = chunkSegRef.current;
+      const inChunk = seg && seg.chunks.length > 1 && !fullConnectPassRef.current;
+      if (inChunk) {
+        const nextChunkIdx = chunkIdxRef.current + 1;
+        if (engine && !skipVoiceFeedback) {
+          engine.stopMicImmediate();
+          await Promise.all([
+            engine.emitFeedback(
+              'correct',
+              nextChunkIdx < seg.chunks.length ? 'أحسنت' : 'أحسنت، الآن نستمع للآية كاملة',
+              'feedback_correct',
+              nextChunkIdx < seg.chunks.length ? 'أحسنت، ننتقل للمقطع التالي' : 'أحسنت، تلاوة الآية كاملة للربط'
+            ),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 600)),
+          ]);
+        }
+        if (!sessionActiveRef.current && !manualModeRef.current) return;
+        earlyAdvanceFiredRef.current = false;
+        setLiveMatchedWords(0);
+
+        if (nextChunkIdx < seg.chunks.length) {
+          setChunkIdx(nextChunkIdx);
+          chunkIdxRef.current = nextChunkIdx;
+          void runAyahStepRef.current(idx, {chunkIndex: nextChunkIdx});
+        } else {
+          // Final smooth end-to-end connective pass!
+          setIsFullConnectPass(true);
+          fullConnectPassRef.current = true;
+          void runAyahStepRef.current(idx, {fullConnectPass: true});
+        }
+        return;
+      }
+
+      // Full ayah completed!
       setCompletedCount((c) => c + 1);
       void hifzRepository.logConfidence([ayah.ayahKey], 'easy');
 
@@ -383,7 +539,6 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       const nextKey = queueRef.current[nextIdx];
       const nextAyah = nextKey ? ayahsMapRef.current.get(nextKey) : undefined;
 
-      // Persist checkpoint for seamless resume after refresh / phone call
       saveEchoCheckpoint({
         surahNumber: (nextAyah ?? ayah).surahNumber,
         ayahNumber: (nextAyah ?? ayah).ayahNumber,
@@ -395,7 +550,6 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
         updatedAt: Date.now(),
       });
 
-      // Safe idempotent Khatma progress update (NEVER double-counts repeats!)
       let completedTodayKhatma = false;
       const activeKhatma = linkedPlanRef.current;
       if (prefsRef.current.khatmaLinkEnabled && activeKhatma) {
@@ -406,18 +560,18 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           isLastAyahOfPage: isLastOnPage,
           nextAyahKey: nextAyah?.ayahKey,
         });
-        if (khatmaRes?.newlyCompletedPage) {
-          onKhatmaChanged?.();
-        }
-        if (khatmaRes?.portionCompleteToday) {
-          completedTodayKhatma = true;
-        }
+        if (khatmaRes?.newlyCompletedPage) onKhatmaChanged?.();
+        if (khatmaRes?.portionCompleteToday) completedTodayKhatma = true;
       }
 
       if (nextIdx >= queueRef.current.length) {
         if (completedTodayKhatma || (prefsRef.current.khatmaLinkEnabled && activeKhatma)) {
           setKhatmaPortionDone(true);
         }
+        setActiveChunks(null);
+        chunkSegRef.current = null;
+        setIsFullConnectPass(false);
+        fullConnectPassRef.current = false;
         engine?.markRangeComplete(
           completedTodayKhatma
             ? 'أتممت ورد اليوم من الختمة، تقبّل الله منك'
@@ -425,28 +579,18 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
         );
         setSessionActive(false);
         sessionActiveRef.current = false;
-        if (prefsRef.current.voiceGuidanceEnabled && !skipVoiceFeedback) {
-          await engine?.emitFeedback(
-            'correct',
-            completedTodayKhatma ? 'أتممت ورد اليوم من الختمة' : 'أحسنت، اكتملت الجلسة',
-            'range_complete',
-            completedTodayKhatma ? 'أتممت ورد اليوم من الختمة' : 'أحسنت، اكتملت الجلسة'
-          );
-        }
         return;
       }
 
-      // Brief dignified confirmation (~650ms) then automatic hands-free advance
       if (engine && !skipVoiceFeedback) {
         engine.stopMicImmediate();
-        const feedbackPromise = engine.emitFeedback(
-          'correct',
-          'أحسنت',
-          'feedback_correct',
-          'أحسنت، ننتقل تلقائياً للآية التالية'
-        );
         await Promise.all([
-          feedbackPromise,
+          engine.emitFeedback(
+            'correct',
+            'أحسنت',
+            'feedback_correct',
+            'أحسنت، ننتقل تلقائياً للآية التالية'
+          ),
           new Promise<void>((resolve) => window.setTimeout(resolve, 650)),
         ]);
       }
@@ -454,40 +598,41 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       if (!sessionActiveRef.current && !manualModeRef.current) return;
       setQueueIdx(nextIdx);
       queueIdxRef.current = nextIdx;
+      setChunkIdx(0);
+      chunkIdxRef.current = 0;
+      setActiveChunks(null);
+      chunkSegRef.current = null;
+      setIsFullConnectPass(false);
+      fullConnectPassRef.current = false;
       setLiveMatchedWords(0);
       earlyAdvanceFiredRef.current = false;
-      void runAyahStepRef.current(nextIdx);
+      void runAyahStepRef.current(nextIdx, {chunkIndex: 0, fullConnectPass: false});
     },
-    [clearInterimDebounce, onKhatmaChanged]
+    [clearBreathingTimers, clearInterimDebounce, onKhatmaChanged]
   );
 
-  const handleRetryAyah = useCallback(
+  const handleRetryStep = useCallback(
     async (idx: number, rateOverride?: number, missedPhrase?: string | null) => {
       const engine = engineRef.current;
       clearInterimDebounce();
+      clearBreathingTimers();
       const nextRetryCount = retriesRef.current + 1;
       setConsecutiveRetries(nextRetryCount);
       retriesRef.current = nextRetryCount;
+      setShowHeardDebug(true);
+      if (prefsRef.current.smartGuidanceEnabled) triggerGentleHaptic([24, 60, 24]);
 
       const phrase = missedPhrase ?? lastMissedPhraseRef.current;
-      // Progressive gentle retry ladder:
-      // Attempt 1: soft low tone + normal replay
-      // Attempt 2: missed phrase cue + 0.85x
-      // Attempt 3+: calm options panel shown inline; replay softly at 0.85x (or manual override)
-      const gentleRate =
-        rateOverride ?? (nextRetryCount >= 2 ? 0.85 : undefined);
+      const gentleRate = rateOverride ?? (nextRetryCount >= 2 ? 0.85 : undefined);
       const cueMsg =
         nextRetryCount >= 2 && phrase
           ? `لنعد من عند ${phrase}`
-          : nextRetryCount >= 2
-            ? 'لنعد الآية ببطء معاً'
-            : 'لنعد الآية معاً';
+          : 'لنعد بهدوء معاً';
 
       if (engine) {
         await engine.emitFeedback('retry', cueMsg, 'feedback_retry', cueMsg);
       }
       if (!sessionActiveRef.current) return;
-      // Pause automatic replay on Attempt 3+ so the calm options panel lets the learner choose
       if (nextRetryCount >= 3 && !rateOverride) {
         setSessionActive(false);
         sessionActiveRef.current = false;
@@ -495,122 +640,197 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       }
       setLiveMatchedWords(0);
       earlyAdvanceFiredRef.current = false;
-      void runAyahStepRef.current(idx, gentleRate);
+      void runAyahStepRef.current(idx, {
+        chunkIndex: chunkIdxRef.current,
+        fullConnectPass: fullConnectPassRef.current,
+        rateOverride: gentleRate,
+      });
     },
-    [clearInterimDebounce]
+    [clearBreathingTimers, clearInterimDebounce]
   );
 
-  evaluateTurnRef.current = async (transcript: string, isInterimCheck = false) => {
+  evaluateTurnRef.current = async (
+    transcript: string,
+    alternatives: string[],
+    isInterimCheck = false
+  ) => {
     const idx = queueIdxRef.current;
     const key = queueRef.current[idx];
     const ayah = key ? ayahsMapRef.current.get(key) : undefined;
     if (!ayah || !sessionActiveRef.current) return;
 
-    const expected = buildDisplayWordTokens(ayah.textUthmani);
-    const result = evaluateAyahRecitation(
+    const seg = chunkSegRef.current;
+    const targetText =
+      seg && seg.chunks.length > 1 && !fullConnectPassRef.current && seg.chunks[chunkIdxRef.current]
+        ? seg.chunks[chunkIdxRef.current].text
+        : ayah.textUthmani;
+
+    const expected = buildDisplayWordTokens(targetText);
+    const result = evaluateAyahAlternatives(
       expected,
-      transcript,
-      prefsRef.current.sensitivity,
+      alternatives.length > 0 ? alternatives : [transcript],
+      'balanced',
       {
         surahNumber: ayah.surahNumber,
         ayahNumber: ayah.ayahNumber,
       }
     );
 
+    if (result.bestTranscript) setLastHeardText(result.bestTranscript);
     setLiveTotalWords(result.totalWords);
     setLiveMatchedWords(result.matchedCount);
 
     if (isInterimCheck) {
-      // Instant early auto-advance ONLY when coverage AND ending words both pass!
       if (result.isReadyForEarlyAdvance && !earlyAdvanceFiredRef.current) {
         earlyAdvanceFiredRef.current = true;
         engineRef.current?.stopMicImmediate();
-        await handlePassedAyah(ayah, idx);
+        await handlePassedStep(ayah, idx);
       }
       return;
     }
 
-    // Timeout / manual finish check: accept if coverage passed (forgiving fallback for slow endings)
     if (result.passed) {
       earlyAdvanceFiredRef.current = true;
-      await handlePassedAyah(ayah, idx);
+      await handlePassedStep(ayah, idx);
     } else {
       setLastWordDiff(result.wordDiff);
       setLastMissedPhraseAr(result.missedPhraseAr);
       lastMissedPhraseRef.current = result.missedPhraseAr;
-      await handleRetryAyah(idx, undefined, result.missedPhraseAr);
+      await handleRetryStep(idx, undefined, result.missedPhraseAr);
     }
   };
 
-  runAyahStepRef.current = async (idx: number, rateOverride?: number) => {
+  runAyahStepRef.current = async (idx, opts) => {
     const engine = engineRef.current;
     const key = queueRef.current[idx];
     const ayah = key ? ayahsMapRef.current.get(key) : undefined;
     if (!engine || !ayah) return;
 
     audioEngine.pause();
+    clearBreathingTimers();
+    clearInterimDebounce();
     earlyAdvanceFiredRef.current = false;
+    setAudioLoadError(false);
     setLiveMatchedWords(0);
-    setLiveTotalWords(buildDisplayWordTokens(ayah.textUthmani).length);
 
     const p = prefsRef.current;
     const surahName = quranRepository.getSurahMeta(ayah.surahNumber)?.nameAr ?? '';
-    const urls = resolveAyahAudioUrls(ayah.surahNumber, ayah.ayahNumber, p.reciterId);
-    const rate = rateOverride ?? p.playbackRate;
-    const listenLoops = Math.max(1, Math.min(3, p.listenBeforeRepeat));
+    const urls = resolveHusaryMuallimUrls(ayah.surahNumber, ayah.ayahNumber);
+    const rate = opts?.rateOverride ?? p.playbackRate;
+    const fullPass = Boolean(opts?.fullConnectPass);
+    setIsFullConnectPass(fullPass);
+    fullConnectPassRef.current = fullPass;
 
-    let lastDurationMs = 4500;
-    const tokenBefore = engine.getSessionToken();
+    // Smart long-ayah chunking (ON by default when > 11 words)
+    const shouldChunk = p.chunkLongAyahs && chunkLongAyahText(ayah.textUthmani).length > 1;
+    let seg = chunkSegRef.current;
+    if (shouldChunk && (!seg || seg.ayahKey !== ayah.ayahKey)) {
+      abortChunkFetch();
+      const ctrl = new AbortController();
+      chunkAbortRef.current = ctrl;
+      engine.setState('sheikh_reciting', 'جارٍ تجهيز مقاطع الآية الطويلة...');
+      seg = await loadAndSegmentAyahAudio(ayah.ayahKey, ayah.textUthmani, urls, ctrl.signal);
+      if (ctrl.signal.aborted || !sessionActiveRef.current) return;
+      chunkSegRef.current = seg;
+      setActiveChunks(seg ? seg.chunks : null);
+    } else if (!shouldChunk) {
+      seg = null;
+      chunkSegRef.current = null;
+      setActiveChunks(null);
+    }
 
-    for (let rep = 0; rep < listenLoops; rep += 1) {
-      if (!sessionActiveRef.current) return;
+    const activeChunkIdx = opts?.chunkIndex ?? 0;
+    const playingChunk = seg && seg.chunks.length > 1 && !fullPass ? seg.chunks[activeChunkIdx] : null;
+    if (playingChunk) {
+      setChunkIdx(activeChunkIdx);
+      chunkIdxRef.current = activeChunkIdx;
+      setLiveTotalWords(buildDisplayWordTokens(playingChunk.text).length);
+    } else {
+      setLiveTotalWords(buildDisplayWordTokens(ayah.textUthmani).length);
+    }
+
+    let playDurationSec = 4.5;
+    let playbackOk = false;
+
+    if (playingChunk && seg) {
+      const segRes = await engine.playAudioSegment(
+        seg.buffer,
+        playingChunk.startSec,
+        playingChunk.endSec,
+        rate,
+        `استمع للمقطع ${formatMushafNumber(activeChunkIdx + 1, true)} من ${formatMushafNumber(seg.chunks.length, true)}`
+      );
+      if (segRes.token !== engine.getSessionToken() || !sessionActiveRef.current) return;
+      playbackOk = segRes.completed;
+      playDurationSec = segRes.durationMs > 0 ? segRes.durationMs / 1000 : playingChunk.durationSec;
+    } else {
       const playRes = await engine.playSheikhAyah(
         urls,
         rate,
-        `استمع إلى سورة ${surahName}، الآية ${formatMushafNumber(ayah.ayahNumber, true)}`
+        fullPass
+          ? `استمع إلى سورة ${surahName}، الآية ${formatMushafNumber(ayah.ayahNumber, true)} كاملة للربط`
+          : `استمع إلى سورة ${surahName}، الآية ${formatMushafNumber(ayah.ayahNumber, true)}`
       );
       if (playRes.token !== engine.getSessionToken() || !sessionActiveRef.current) return;
-      if (playRes.durationMs > 0) lastDurationMs = playRes.durationMs;
-      if (!playRes.completed && rep === 0) {
-        onToast?.('تعذّر تشغيل صوت القارئ حالياً؛ يمكنك المتابعة بالقراءة أو إعادة المحاولة.');
-        break;
-      }
+      playbackOk = playRes.completed;
+      playDurationSec = playRes.durationMs > 0 ? playRes.durationMs / 1000 : 4.5;
     }
 
-    if (!sessionActiveRef.current || (tokenBefore === engine.getSessionToken() && urls.length === 0)) {
+    if (!playbackOk) {
+      setAudioLoadError(true);
+      onToast?.('تعذّر تشغيل صوت الشيخ الحصري مؤقتاً — يمكنك المتابعة بالتسميع اليدوي.');
+      engine.setState('listening', 'متابعة بدون صوت الشيخ — ردّد ثم اضغط التالي');
       return;
     }
+
+    // Final smooth connective pass on a long ayah finishes cleanly with a calm pause -> next ayah
+    if (fullPass && seg && seg.chunks.length > 1) {
+      const connectPause = Math.max(1800, Math.min(3200, Math.round(playDurationSec * 250)));
+      const stillActive = await waitBreathingPause(connectPause);
+      if (!stillActive) return;
+      await handlePassedStep(ayah, idx, true);
+      return;
+    }
+
+    // ALWAYS provide a real, generous breathing pause between Sheikh and learner!
+    const pauseMs = computeBreathingPauseMs(
+      playDurationSec,
+      p.pausePreset,
+      Boolean(playingChunk)
+    );
 
     if (manualModeRef.current || !isSpeechRecognitionSupported()) {
-      engine.setState('listening', 'دورك الآن — ردّد الآية ثم اضغط التالي');
+      engine.setState('listening', 'وقفة تنفّس — ردّد الآن ثم اضغط التالي');
+      void waitBreathingPause(pauseMs);
       return;
     }
 
-    // Smart breathing silence window & generous cap for long ayahs (> 22 words)
-    const wordCount = buildDisplayWordTokens(ayah.textUthmani).length;
-    const silenceTimeoutMs = wordCount > LONG_AYAH_WORD_THRESHOLD ? 3400 : 2500;
-    const maxListeningMs = Math.max(10000, Math.round(lastDurationMs * 2.4));
+    const silenceTimeoutMs = playingChunk ? 2600 : 3200;
+    const maxListeningMs = Math.max(pauseMs + 3500, 9500);
 
     engine.startListeningAfterEchoBuffer({
-      delayMs: p.echoBufferMs,
+      delayMs: 400,
       silenceTimeoutMs,
       maxListeningMs,
-      playReadyChime: true,
-      announcementAr: 'دورك الآن — ردّد الآية',
+      playReadyChime: p.smartGuidanceEnabled,
+      announcementAr: playingChunk
+        ? 'دورك الآن — ردّد المقطع'
+        : 'دورك الآن — ردّد الآية',
     });
   };
 
   const handleStartSession = useCallback(() => {
     if (ayahs.length === 0) return;
     audioEngine.pause();
+    clearBreathingTimers();
+    abortChunkFetch();
     const builtQueue = buildVoicePracticeQueue(
       ayahs.map((a) => a.ayahKey),
       prefs.eachAyahRepeats,
-      prefs.blockRepeats,
-      prefs.cumulative
+      1,
+      false
     );
 
-    // If linked to Khatma with a saved resume ayah inside this portion, start right there
     let startIdx = 0;
     const resumeKey = prefs.khatmaLinkEnabled ? linkedPlan?.voiceResumeAyahKey : undefined;
     if (resumeKey) {
@@ -622,10 +842,18 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     queueRef.current = builtQueue;
     setQueueIdx(startIdx);
     queueIdxRef.current = startIdx;
+    setChunkIdx(0);
+    chunkIdxRef.current = 0;
+    setActiveChunks(null);
+    chunkSegRef.current = null;
+    setIsFullConnectPass(false);
+    fullConnectPassRef.current = false;
     setConsecutiveRetries(0);
     retriesRef.current = 0;
     setLastWordDiff(null);
     setLastMissedPhraseAr(null);
+    setLastHeardText('');
+    setShowHeardDebug(false);
     lastMissedPhraseRef.current = null;
     setHintVisible(false);
     setCompletedCount(0);
@@ -634,10 +862,16 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     earlyAdvanceFiredRef.current = false;
     setSessionActive(true);
     sessionActiveRef.current = true;
-    void runAyahStepRef.current(startIdx);
-  }, [ayahs, linkedPlan?.voiceResumeAyahKey, prefs.blockRepeats, prefs.cumulative, prefs.eachAyahRepeats, prefs.khatmaLinkEnabled]);
+    void runAyahStepRef.current(startIdx, {chunkIndex: 0, fullConnectPass: false});
+  }, [
+    abortChunkFetch,
+    ayahs,
+    clearBreathingTimers,
+    linkedPlan?.voiceResumeAyahKey,
+    prefs.eachAyahRepeats,
+    prefs.khatmaLinkEnabled,
+  ]);
 
-  // Allow Hub Quick-Start card to trigger session start smoothly once ayahs finish loading
   useEffect(() => {
     if (
       externalStartTrigger > lastTriggerRef.current &&
@@ -653,6 +887,8 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     const engine = engineRef.current;
     if (!engine) return;
     clearInterimDebounce();
+    clearBreathingTimers();
+    abortChunkFetch();
     if (sessionActiveRef.current) {
       engine.pause();
       setSessionActive(false);
@@ -660,19 +896,22 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     } else if (queueRef.current.length > 0 && engine.getSnapshot().state !== 'range_complete') {
       setSessionActive(true);
       sessionActiveRef.current = true;
-      void runAyahStepRef.current(queueIdxRef.current);
+      void runAyahStepRef.current(queueIdxRef.current, {
+        chunkIndex: chunkIdxRef.current,
+        fullConnectPass: fullConnectPassRef.current,
+      });
     } else {
       handleStartSession();
     }
-  }, [clearInterimDebounce, handleStartSession]);
+  }, [abortChunkFetch, clearBreathingTimers, clearInterimDebounce, handleStartSession]);
 
   const handleFinishRecitingNow = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
     clearInterimDebounce();
     if (engine.getSnapshot().state === 'listening') {
-      const transcript = engine.finishListeningTurn();
-      void evaluateTurnRef.current(transcript, false);
+      const {transcript, alternatives} = engine.finishListeningTurn();
+      void evaluateTurnRef.current(transcript, alternatives, false);
     }
   }, [clearInterimDebounce]);
 
@@ -682,39 +921,27 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
         if (ayahs.length > 0) handleStartSession();
         return;
       }
+      clearBreathingTimers();
       earlyAdvanceFiredRef.current = false;
       setSessionActive(true);
       sessionActiveRef.current = true;
-      void runAyahStepRef.current(queueIdxRef.current, rateOverride);
+      void runAyahStepRef.current(queueIdxRef.current, {
+        chunkIndex: chunkIdxRef.current,
+        fullConnectPass: fullConnectPassRef.current,
+        rateOverride,
+      });
     },
-    [ayahs.length, handleStartSession]
+    [ayahs.length, clearBreathingTimers, handleStartSession]
   );
 
-  const handleStepAyah = useCallback(
-    (delta: number) => {
-      if (queueRef.current.length === 0) return;
-      clearInterimDebounce();
-      earlyAdvanceFiredRef.current = false;
-      const next = Math.max(0, Math.min(queueRef.current.length - 1, queueIdxRef.current + delta));
-      setQueueIdx(next);
-      queueIdxRef.current = next;
-      setConsecutiveRetries(0);
-      retriesRef.current = 0;
-      setLastWordDiff(null);
-      setLastMissedPhraseAr(null);
-      lastMissedPhraseRef.current = null;
-      setHintVisible(false);
-      setLiveMatchedWords(0);
-      if (sessionActiveRef.current) {
-        void runAyahStepRef.current(next);
-      } else {
-        const key = queueRef.current[next];
-        const ay = key ? ayahsMapRef.current.get(key) : null;
-        if (ay) announce(`الآية ${formatMushafNumber(ay.ayahNumber, true)}`, true);
-      }
-    },
-    [announce, clearInterimDebounce]
-  );
+  const handleSkipOrNext = useCallback(() => {
+    if (!activeAyah) return;
+    engineRef.current?.stopMicImmediate();
+    clearBreathingTimers();
+    setSessionActive(true);
+    sessionActiveRef.current = true;
+    void handlePassedStep(activeAyah, queueIdxRef.current, true);
+  }, [activeAyah, clearBreathingTimers, handlePassedStep]);
 
   const handleContinueTomorrowWird = () => {
     if (!linkedPlan || !khatmaPortion) return;
@@ -726,7 +953,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     setQueueIdx(0);
   };
 
-  // Accessible keyboard & headset shortcuts: Space / R / N / H / ArrowLeft / ArrowRight
+  // Keyboard / headset shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -741,20 +968,14 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         handleRepeatCurrent();
-      } else if (e.key === 'h' || e.key === 'H') {
-        e.preventDefault();
-        handleRepeatCurrent(0.8);
       } else if (e.key === 'n' || e.key === 'N' || e.key === 'ArrowLeft') {
         e.preventDefault();
-        handleStepAyah(1);
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        handleStepAyah(-1);
+        handleSkipOrNext();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleFinishRecitingNow, handlePauseToggle, handleRepeatCurrent, handleStepAyah]);
+  }, [handleFinishRecitingNow, handlePauseToggle, handleRepeatCurrent, handleSkipOrNext]);
 
   const currentState = engineSnap?.state ?? 'idle';
   const isListening = currentState === 'listening';
@@ -763,14 +984,12 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   const isCorrect = currentState === 'feedback_correct' || currentState === 'range_complete';
   const isRetry = currentState === 'feedback_retry';
 
-  // Active step in the 3-step live strip
   const liveStep: 1 | 2 | 3 = isCorrect
     ? 3
-    : isListening || currentState === 'starting_mic' || currentState === 'evaluating'
+    : isListening || currentState === 'starting_mic' || currentState === 'evaluating' || breathingPauseSec !== null
       ? 2
       : 1;
 
-  // Intra-page Khatma progress label (e.g., "ورد اليوم • صفحة ٢ من ٤ • الآية ١٥")
   const khatmaBadgeText = useMemo(() => {
     if (!prefs.khatmaLinkEnabled || !khatmaPortion || !activeAyah) return null;
     const totalSpan = Math.max(1, khatmaPortion.toPage - khatmaPortion.fromPage + 1);
@@ -778,12 +997,16 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       1,
       Math.min(totalSpan, activeAyah.pageNumber - khatmaPortion.fromPage + 1)
     );
-    return `ورد اليوم · صفحة ${formatMushafNumber(currentOffset, useArabicIndic)} من ${formatMushafNumber(totalSpan, useArabicIndic)} · آية ${formatMushafNumber(activeAyah.ayahNumber, useArabicIndic)}`;
+    return `ورد اليوم · صفحة ${formatMushafNumber(currentOffset, useArabicIndic)} من ${formatMushafNumber(totalSpan, useArabicIndic)}`;
   }, [activeAyah, khatmaPortion, prefs.khatmaLinkEnabled, useArabicIndic]);
 
+  const pauseProgressPct =
+    breathingPauseSec !== null && breathingPauseTotalSec > 0
+      ? Math.max(0, Math.min(100, (breathingPauseSec / breathingPauseTotalSec) * 100))
+      : 0;
+
   return (
-    <div className={`space-y-4 ${prefs.highContrastMode ? 'contrast-125' : ''}`}>
-      {/* Screen-reader live regions */}
+    <div className="space-y-4">
       <div role="status" aria-live="assertive" aria-atomic="true" className="sr-only">
         {assertiveAnnouncement}
       </div>
@@ -791,53 +1014,79 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
         {politeAnnouncement}
       </div>
 
-      {/* Minimal Top Utility Bar (just Hide Text & Session Settings) */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Top Locked Qari Label + Settings Button */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-hairline bg-sheet px-3.5 text-xs text-ink-secondary min-w-0 max-w-full">
+          <Volume2 size={14} strokeWidth={1.5} className="text-accent shrink-0" />
+          <span className="truncate">القارئ: {HUSARY_MUALLIM_LABEL_AR}</span>
+        </div>
+
+        <div className="flex items-center gap-2">
           <button
             type="button"
             aria-pressed={prefs.hideTextFocus}
             onClick={() => onUpdatePrefs({hideTextFocus: !prefs.hideTextFocus})}
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs transition-colors cursor-pointer shrink-0 ${
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs cursor-pointer shrink-0 ${
               prefs.hideTextFocus
                 ? 'border-[var(--midad-accent)]/60 bg-accent-soft text-accent font-medium'
                 : 'border-hairline bg-sheet text-ink-secondary hover:text-ink'
             }`}
           >
             {prefs.hideTextFocus ? <EyeOff size={15} strokeWidth={1.5} /> : <Eye size={15} strokeWidth={1.5} />}
-            <span>{prefs.hideTextFocus ? 'إظهار النص' : 'إخفاء النص'}</span>
+            <span>{prefs.hideTextFocus ? 'إظهار' : 'إخفاء'}</span>
           </button>
 
-          {prefs.khatmaLinkEnabled && linkedPlan && (
-            <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--midad-accent)]/40 bg-accent-soft/60 px-3 min-h-[44px] text-[11px] text-accent truncate">
-              <BookMarked size={13} strokeWidth={1.5} className="shrink-0" />
-              <span className="truncate">{khatmaBadgeText ?? `مرتبط بـ ${linkedPlan.title}`}</span>
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-hairline bg-sheet px-3.5 text-xs text-ink hover:border-hairline-strong cursor-pointer shrink-0"
+          >
+            <SlidersHorizontal size={15} strokeWidth={1.5} className="text-accent" />
+            <span>الإعدادات</span>
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-hairline bg-sheet px-3.5 text-xs text-ink hover:border-hairline-strong cursor-pointer shrink-0"
-        >
-          <SlidersHorizontal size={15} strokeWidth={1.5} className="text-accent" />
-          <span>إعدادات الجلسة</span>
-        </button>
       </div>
 
+      {prefs.khatmaLinkEnabled && linkedPlan && khatmaBadgeText && (
+        <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--midad-accent)]/40 bg-accent-soft/60 px-3 py-1.5 text-[11px] text-accent">
+          <BookMarked size={13} strokeWidth={1.5} />
+          <span>{khatmaBadgeText}</span>
+        </div>
+      )}
+
       {rangeError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-[#C97B63]/40 bg-[#C97B63]/10 px-4 py-3 text-xs text-[#C97B63]"
-        >
+        <div role="alert" className="rounded-xl border border-[#C97B63]/40 bg-[#C97B63]/10 px-4 py-3 text-xs text-[#C97B63]">
           {rangeError}
         </div>
       )}
 
-      {/* Calm, Uncluttered Primary Stage */}
+      {audioLoadError && (
+        <div
+          role="status"
+          className="rounded-2xl border border-[#C97B63]/40 bg-[#C97B63]/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-ink"
+        >
+          <span className="text-[#C97B63]">
+            تعذّر تحميل صوت الشيخ الحصري مؤقتاً. لم يتم تبديل القارئ.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setAudioLoadError(false);
+              setManualMode(true);
+              engineRef.current?.stopMicImmediate();
+              setSessionActive(true);
+              sessionActiveRef.current = true;
+            }}
+            className="min-h-[44px] px-4 rounded-xl border border-[var(--midad-accent)]/60 bg-sheet text-accent font-medium shrink-0 cursor-pointer"
+          >
+            متابعة بدون صوت الشيخ (تسميع يدوي)
+          </button>
+        </div>
+      )}
+
+      {/* Focused Stage */}
       <section
-        aria-label="منصة التلقين الصوتي"
+        aria-label="منصة الترديد والتلقين"
         className={`rounded-3xl border bg-sheet px-5 py-6 sm:px-8 sm:py-7 text-center space-y-5 transition-colors ${
           isListening
             ? 'border-[var(--midad-accent)]/70'
@@ -846,37 +1095,43 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
               : 'border-hairline'
         }`}
       >
-        {/* Surah / Ayah / Repeat Counter Header */}
-        <div className="space-y-1">
-          <p className="text-xs text-accent font-medium">
-            {activeSurahMeta ? `سورة ${activeSurahMeta.nameAr}` : 'مختبر التلقين الصوتي'}
-            {activeAyah && (
-              <>
-                {' · '}الآية {formatMushafNumber(activeAyah.ayahNumber, useArabicIndic)}
-              </>
-            )}
+        {/* Header + Chunk Pill */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-accent font-medium">
+            <span>
+              {activeSurahMeta ? `سورة ${activeSurahMeta.nameAr}` : 'مختبر الحفظ'}
+              {activeAyah ? ` · الآية ${formatMushafNumber(activeAyah.ayahNumber, useArabicIndic)}` : ''}
+            </span>
             {activeRepeatMeta && (
-              <>
-                {' · '}تكرار {formatMushafNumber(activeRepeatMeta.current, useArabicIndic)} من{' '}
+              <span className="rounded-full border border-hairline bg-canvas px-2.5 py-0.5 text-[11px] text-ink-secondary tabular-nums">
+                تكرار {formatMushafNumber(activeRepeatMeta.current, useArabicIndic)} من{' '}
                 {formatMushafNumber(activeRepeatMeta.total, useArabicIndic)}
-              </>
+              </span>
             )}
-          </p>
-          <p className={`font-medium text-ink ${prefs.highContrastMode ? 'text-xl sm:text-2xl' : 'text-base sm:text-lg'}`}>
-            {stateLabelAr(currentState)}
+            {isCurrentChunked && activeChunks && (
+              <span className="rounded-full border border-[var(--midad-accent)]/55 bg-accent-soft px-3 py-0.5 text-[11px] text-accent tabular-nums">
+                مقطع {formatMushafNumber(chunkIdx + 1, useArabicIndic)} من{' '}
+                {formatMushafNumber(activeChunks.length, useArabicIndic)}
+              </span>
+            )}
+            {isFullConnectPass && (
+              <span className="rounded-full border border-[#5DA396]/55 bg-[#5DA396]/10 px-3 py-0.5 text-[11px] text-[#5DA396]">
+                ربط الآية كاملة
+              </span>
+            )}
+          </div>
+          <p className="text-base sm:text-lg font-medium text-ink">
+            {stateLabelAr(currentState, isCurrentChunked, isFullConnectPass, breathingPauseSec)}
           </p>
         </div>
 
-        {/* Live 3-Step Hairline Progress Strip */}
-        <div
-          aria-label="مراحل التلقين"
-          className="grid grid-cols-3 gap-1.5 max-w-md mx-auto text-[11px]"
-        >
+        {/* 3-Step Live Strip */}
+        <div aria-label="مراحل الترديد" className="grid grid-cols-3 gap-1.5 max-w-md mx-auto text-[11px]">
           {(
             [
-              [1, '١. استمع للشيخ'],
-              [2, '٢. ردّد الآن'],
-              [3, '٣. انتقال تلقائي'],
+              [1, 'استمع للحصري'],
+              [2, 'ردّد الآن'],
+              [3, 'انتقال تلقائي'],
             ] as const
           ).map(([stepNum, label]) => {
             const active = liveStep === stepNum && (sessionActive || isCorrect);
@@ -898,7 +1153,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           })}
         </div>
 
-        {/* Gentle Breathing Geometric Halo */}
+        {/* Breathing Halo + Optional Countdown Ring */}
         <div className="flex justify-center" aria-hidden="true">
           <div className="relative flex h-24 w-24 sm:h-28 sm:w-28 items-center justify-center">
             <motion.svg
@@ -907,18 +1162,18 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
               animate={
                 isListening
                   ? {
-                      scale: isAudioOrSpeech ? [1, 1.13, 1] : [1, 1.06, 1],
+                      scale: isAudioOrSpeech ? [1, 1.13, 1] : [1, 1.05, 1],
                       opacity: isAudioOrSpeech ? [0.65, 1, 0.65] : [0.45, 0.78, 0.45],
                     }
                   : isSheikh
                     ? {scale: [1, 1.05, 1], opacity: [0.45, 0.85, 0.45]}
                     : isCorrect
                       ? {scale: [1, 1.08, 1], opacity: [0.7, 1, 0.8]}
-                      : {scale: 1, opacity: 0.4}
+                      : {scale: 1, opacity: 0.45}
               }
               transition={
                 isListening || isSheikh
-                  ? {duration: isAudioOrSpeech ? 1.3 : isListening ? 2.2 : 2.7, repeat: Infinity, ease: 'easeInOut'}
+                  ? {duration: isAudioOrSpeech ? 1.3 : 2.2, repeat: Infinity, ease: 'easeInOut'}
                   : {duration: 0.35}
               }
             >
@@ -928,18 +1183,21 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
                 r="52"
                 fill="none"
                 stroke={isCorrect ? '#5DA396' : isRetry ? '#C97B63' : 'var(--midad-accent)'}
-                strokeWidth="1.35"
+                strokeWidth="1.4"
                 strokeDasharray={isListening ? 'none' : '4 5'}
               />
-              <circle
-                cx="60"
-                cy="60"
-                r="40"
-                fill="none"
-                stroke={isCorrect ? '#5DA396' : 'var(--midad-accent)'}
-                strokeWidth="1.1"
-                opacity="0.6"
-              />
+              {breathingPauseSec !== null && (
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="46"
+                  fill="none"
+                  stroke="var(--midad-accent)"
+                  strokeWidth="2.5"
+                  strokeDasharray={`${(pauseProgressPct / 100) * 289} 289`}
+                  transform="rotate(-90 60 60)"
+                />
+              )}
             </motion.svg>
             <span
               className={`relative z-10 flex h-16 w-16 items-center justify-center rounded-full border transition-colors ${
@@ -952,7 +1210,11 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
                       : 'border-hairline bg-canvas text-ink-secondary'
               }`}
             >
-              {isListening ? (
+              {breathingPauseSec !== null ? (
+                <span className="text-lg font-medium tabular-nums text-accent">
+                  {formatMushafNumber(breathingPauseSec, useArabicIndic)}
+                </span>
+              ) : isListening ? (
                 <Mic size={26} strokeWidth={1.45} />
               ) : isSheikh ? (
                 <Volume2 size={26} strokeWidth={1.45} />
@@ -967,14 +1229,10 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           </div>
         </div>
 
-        {/* Spacious Ayah Text with calm terracotta underline diff on missed/mismatched words */}
+        {/* Phrase / Ayah Text */}
         {activeAyah && !prefs.hideTextFocus && (
           <div className="space-y-2.5">
-            <p
-              className={`font-quran text-ink leading-[2.4] max-w-2xl mx-auto px-2 ${
-                prefs.highContrastMode ? 'text-[28px] sm:text-[34px]' : 'text-[25px] sm:text-[30px]'
-              }`}
-            >
+            <p className="font-quran text-ink leading-[2.45] max-w-2xl mx-auto px-2 text-[25px] sm:text-[30px]">
               {lastWordDiff && lastWordDiff.length > 0
                 ? lastWordDiff.map((item, wi) => {
                     const needsAttention =
@@ -996,13 +1254,10 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
                       </React.Fragment>
                     );
                   })
-                : activeAyah.textUthmani}
+                : activePhraseText}
             </p>
             {lastMissedPhraseAr && (
-              <p
-                role="status"
-                className="text-xs text-[#C97B63] leading-relaxed max-w-md mx-auto"
-              >
+              <p role="status" className="text-xs text-[#C97B63] leading-relaxed max-w-md mx-auto">
                 {lastWordDiff?.some((d) => d.status === 'mismatch')
                   ? `توقّفنا عند: «${lastMissedPhraseAr}»`
                   : `كلمة فائتة: «${lastMissedPhraseAr}»`}
@@ -1011,14 +1266,14 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           </div>
         )}
 
-        {/* Calm first-letter hint when requested on hidden text or retry 3+ */}
+        {/* Hint */}
         {activeAyah && hintVisible && (
           <p
             role="status"
             className="inline-flex items-center gap-2 rounded-xl border border-[var(--midad-accent)]/40 bg-accent-soft/55 px-4 py-2 text-xs text-accent"
           >
             تلميح البداية: «
-            {buildDisplayWordTokens(activeAyah.textUthmani)
+            {buildDisplayWordTokens(activePhraseText)
               .slice(0, 2)
               .map((t) => getFirstLetterHint(t.raw))
               .join(' ')}
@@ -1026,70 +1281,38 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           </p>
         )}
 
-        {/* Live Word-Progress Feedback while speaking */}
+        {/* Live word count */}
         {isListening && !manualMode && liveTotalWords > 0 && (
-          <div className="flex flex-col items-center gap-2">
-            <span className="inline-flex items-center gap-2 rounded-full border border-[var(--midad-accent)]/40 bg-accent-soft/60 px-4 py-1.5 text-xs text-accent tabular-nums">
-              قرأت {formatMushafNumber(liveMatchedWords, useArabicIndic)} من{' '}
-              {formatMushafNumber(liveTotalWords, useArabicIndic)} كلمات
-            </span>
-            {engineSnap?.combinedTranscript && (
-              <p className="text-xs text-ink-secondary max-w-lg mx-auto line-clamp-2">
-                {engineSnap.combinedTranscript}
-              </p>
-            )}
-          </div>
+          <span className="inline-flex items-center gap-2 rounded-full border border-[var(--midad-accent)]/40 bg-accent-soft/60 px-4 py-1.5 text-xs text-accent tabular-nums">
+            قرأت {formatMushafNumber(liveMatchedWords, useArabicIndic)} من{' '}
+            {formatMushafNumber(liveTotalWords, useArabicIndic)} كلمات
+          </span>
         )}
 
-        {/* Progressive Retry Ladder — Attempt 3+ Calm Options Panel */}
+        {/* Retry 3+ Calm Panel */}
         {consecutiveRetries >= 3 && activeAyah && currentState !== 'range_complete' && (
           <div className="rounded-2xl border border-[var(--midad-accent)]/35 bg-accent-soft/45 p-4 space-y-3 text-xs text-ink max-w-lg mx-auto">
-            <p className="text-ink-secondary">
-              لا بأس أبداً — اختر الطريقة التي تناسبك الآن:
-            </p>
+            <p className="text-ink-secondary">لا بأس أبداً — اختر الطريقة التي تناسبك:</p>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => handleRepeatCurrent(0.75)}
-                className="min-h-[44px] rounded-xl border border-[var(--midad-accent)]/55 bg-sheet px-3 font-medium text-accent cursor-pointer"
+                onClick={() => handleRepeatCurrent(0.85)}
+                className="min-h-[52px] rounded-xl border border-[var(--midad-accent)]/55 bg-sheet px-3 font-medium text-accent cursor-pointer"
               >
-                <span dir="ltr" className="bidi-ltr">0.75x</span> أبطئ
+                أبطأ <span dir="ltr" className="bidi-ltr">0.85x</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setHintVisible(true);
-                  if (prefs.hideTextFocus) onUpdatePrefs({hideTextFocus: false});
-                }}
-                className="min-h-[44px] rounded-xl border border-hairline-strong bg-sheet px-3 text-ink cursor-pointer"
+                onClick={handleSkipOrNext}
+                className="min-h-[52px] rounded-xl border border-hairline-strong bg-sheet px-3 text-ink cursor-pointer"
               >
-                إظهار تلميح
-              </button>
-              <button
-                type="button"
-                onClick={() => handleStepAyah(1)}
-                disabled={queueIdx >= queue.length - 1}
-                className="min-h-[44px] rounded-xl border border-hairline-strong bg-sheet px-3 text-ink disabled:opacity-35 cursor-pointer"
-              >
-                انتقل للتالية
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setManualMode(true);
-                  engineRef.current?.stopMicImmediate();
-                  setSessionActive(true);
-                  sessionActiveRef.current = true;
-                }}
-                className="min-h-[44px] rounded-xl border border-hairline-strong bg-sheet px-3 text-ink cursor-pointer"
-              >
-                الوضع اليدوي
+                {isCurrentChunked ? 'المقطع التالي' : 'انتقل للتالية'}
               </button>
             </div>
           </div>
         )}
 
-        {/* Fallback Banner when browser SpeechRecognition unsupported or mic denied */}
+        {/* Error / Mic Notice */}
         {engineSnap?.errorMessageAr && (
           <div
             role="status"
@@ -1099,19 +1322,50 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           </div>
         )}
 
-        {/* Primary Action Area — Calm, Focused, Uncluttered */}
+        {/* Collapsible "ماذا سمع الميكروفون؟" Strip */}
+        {(lastHeardText || isRetry || Boolean(engineSnap?.errorMessageAr)) && (
+          <div className="max-w-lg mx-auto">
+            <button
+              type="button"
+              aria-expanded={showHeardDebug}
+              onClick={() => setShowHeardDebug((v) => !v)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 text-[11px] text-ink-muted hover:text-accent cursor-pointer"
+            >
+              <span>ماذا سمع الميكروفون؟</span>
+              <ChevronDown
+                size={13}
+                strokeWidth={1.5}
+                className={`transition-transform ${showHeardDebug ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {showHeardDebug && (
+              <div className="mt-1.5 rounded-xl border border-hairline bg-canvas px-3.5 py-2.5 text-right text-[11px] space-y-1">
+                <p className="text-ink-secondary">
+                  <span className="text-ink-muted">المسموع: </span>
+                  <span>{lastHeardText || 'لم يُلتقط نص بعد'}</span>
+                </p>
+                <p className="text-ink-secondary line-clamp-2">
+                  <span className="text-ink-muted">المتوقع: </span>
+                  <span>{activePhraseText}</span>
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Primary Action Area (>= 52px comfortable touch targets) */}
         <div className="space-y-3 pt-1 max-w-md mx-auto">
           {currentState === 'range_complete' && khatmaPortionDone ? (
             <div className="rounded-2xl border border-[#5DA396]/50 bg-[#5DA396]/10 p-5 space-y-4">
               <p className="font-editorial text-xl font-bold text-ink">
-                أتممت ورد اليوم من الختمة — تقبل الله منك
+                أتممت ورد اليوم من الختمة — تقبّل الله منك
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {onGoHome && (
                   <button
                     type="button"
                     onClick={onGoHome}
-                    className="min-h-[48px] rounded-xl border border-hairline-strong bg-sheet px-4 text-sm font-medium text-ink cursor-pointer"
+                    className="min-h-[52px] rounded-xl border border-hairline-strong bg-sheet px-4 text-sm font-medium text-ink cursor-pointer"
                   >
                     العودة للرئيسية
                   </button>
@@ -1119,7 +1373,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
                 <button
                   type="button"
                   onClick={handleContinueTomorrowWird}
-                  className="min-h-[48px] rounded-xl bg-[var(--midad-accent)] px-4 text-sm font-medium text-[var(--midad-on-accent)] cursor-pointer"
+                  className="min-h-[52px] rounded-xl bg-[var(--midad-accent)] px-4 text-sm font-medium text-[var(--midad-on-accent)] cursor-pointer"
                 >
                   متابعة إلى ورد الغد
                 </button>
@@ -1128,7 +1382,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           ) : currentState === 'range_complete' ? (
             <div className="space-y-3">
               <p className="text-sm text-ink-secondary">
-                أتممت {formatMushafNumber(completedCount, useArabicIndic)} خطوة ترديد — حُفظت للمراجعة المتباعدة تلقائياً.
+                أتممت {formatMushafNumber(completedCount, useArabicIndic)} آية بحمد الله.
               </p>
               <button
                 type="button"
@@ -1144,119 +1398,73 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
               type="button"
               disabled={loadingRange || ayahs.length === 0}
               onClick={handleStartSession}
-              className="w-full min-h-[76px] rounded-2xl bg-[var(--midad-accent)] text-[var(--midad-on-accent)] text-base sm:text-lg font-medium inline-flex items-center justify-center gap-3 hover:opacity-90 transition-opacity disabled:opacity-45 cursor-pointer"
+              className="w-full min-h-[68px] rounded-2xl bg-[var(--midad-accent)] text-[var(--midad-on-accent)] text-base sm:text-lg font-medium inline-flex items-center justify-center gap-3 hover:opacity-90 transition-opacity disabled:opacity-45 cursor-pointer"
             >
-              <Play size={21} strokeWidth={1.6} />
-              <span>ابدأ التلقين</span>
+              <Play size={20} strokeWidth={1.6} />
+              <span>ابدأ</span>
             </button>
           ) : isListening && !manualMode ? (
             <button
               type="button"
               onClick={handleFinishRecitingNow}
-              className="w-full min-h-[76px] rounded-2xl border-2 border-[var(--midad-accent)] bg-accent-soft text-accent text-base sm:text-lg font-medium inline-flex items-center justify-center gap-3 cursor-pointer"
+              className="w-full min-h-[68px] rounded-2xl border-2 border-[var(--midad-accent)] bg-accent-soft text-accent text-base sm:text-lg font-medium inline-flex items-center justify-center gap-3 cursor-pointer"
             >
               <Check size={22} strokeWidth={1.65} />
               <span>أنهيت الترديد</span>
             </button>
-          ) : manualMode && sessionActive ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => activeAyah && void handlePassedAyah(activeAyah, queueIdx, true)}
-                className="min-h-[68px] rounded-2xl bg-[var(--midad-accent)] text-[var(--midad-on-accent)] text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer px-4"
-              >
-                <Check size={19} strokeWidth={1.65} />
-                <span>قرأت الآية صحيحة — التالي</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRepeatCurrent()}
-                className="min-h-[68px] rounded-2xl border border-hairline-strong bg-canvas text-ink text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer px-4"
-              >
-                <RotateCcw size={17} strokeWidth={1.5} />
-                <span>أعد الآية</span>
-              </button>
-            </div>
           ) : (
             <button
               type="button"
               onClick={handlePauseToggle}
-              className="w-full min-h-[76px] rounded-2xl bg-[var(--midad-accent)] text-[var(--midad-on-accent)] text-base sm:text-lg font-medium inline-flex items-center justify-center gap-3 cursor-pointer"
+              className="w-full min-h-[68px] rounded-2xl bg-[var(--midad-accent)] text-[var(--midad-on-accent)] text-base sm:text-lg font-medium inline-flex items-center justify-center gap-3 cursor-pointer"
             >
-              {sessionActive ? <Pause size={21} strokeWidth={1.6} /> : <Play size={21} strokeWidth={1.6} />}
-              <span>{sessionActive ? 'توقف مؤقت' : 'متابعة التلقين'}</span>
+              {sessionActive ? <Pause size={20} strokeWidth={1.6} /> : <Play size={20} strokeWidth={1.6} />}
+              <span>{sessionActive ? 'إيقاف مؤقت' : 'متابعة'}</span>
             </button>
           )}
 
-          {/* Always-visible escape hatch during listening or retry */}
-          {!manualMode && activeAyah && currentState !== 'range_complete' && (isListening || isRetry || consecutiveRetries > 0) && (
-            <button
-              type="button"
-              onClick={() => {
-                engineRef.current?.stopMicImmediate();
-                setSessionActive(true);
-                sessionActiveRef.current = true;
-                void handlePassedAyah(activeAyah, queueIdx, true);
-              }}
-              className="w-full min-h-[48px] rounded-xl border border-[#5DA396]/55 bg-[#5DA396]/10 text-[#5DA396] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer"
-            >
-              <Check size={16} strokeWidth={1.65} />
-              <span>قرأتها صحيحة — التالي</span>
-            </button>
-          )}
-
-          {/* Exactly Two Calm Secondary Buttons */}
-          {queue.length > 0 && currentState !== 'range_complete' && (
-            <div className="grid grid-cols-2 gap-2.5">
+          {/* Compact 3-button helper row */}
+          {activeAyah && currentState !== 'range_complete' && (
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => handleRepeatCurrent()}
-                className="min-h-[50px] rounded-xl border border-hairline bg-canvas text-ink inline-flex items-center justify-center gap-2 text-xs sm:text-sm hover:border-hairline-strong cursor-pointer"
+                className="min-h-[52px] rounded-xl border border-hairline bg-canvas text-ink inline-flex items-center justify-center gap-1.5 text-xs hover:border-hairline-strong cursor-pointer"
               >
                 <RotateCcw size={15} strokeWidth={1.5} />
-                <span>أعد الآية</span>
+                <span>{isCurrentChunked ? 'أعد المقطع' : 'أعد'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleStepAyah(1)}
-                disabled={queueIdx >= queue.length - 1}
-                className="min-h-[50px] rounded-xl border border-hairline bg-canvas text-ink inline-flex items-center justify-center gap-2 text-xs sm:text-sm hover:border-hairline-strong disabled:opacity-35 cursor-pointer"
+                onClick={handleSkipOrNext}
+                className="min-h-[52px] rounded-xl border border-[#5DA396]/50 bg-[#5DA396]/10 text-[#5DA396] inline-flex items-center justify-center gap-1.5 text-xs font-medium hover:opacity-90 cursor-pointer"
               >
-                <span>التالية</span>
-                <ChevronLeft size={16} strokeWidth={1.5} />
+                <span>{isCurrentChunked ? 'المقطع التالي' : 'تخطي / صح'}</span>
+                <ChevronLeft size={15} strokeWidth={1.5} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHintVisible((v) => !v);
+                  if (prefs.hideTextFocus) onUpdatePrefs({hideTextFocus: false});
+                }}
+                className="min-h-[52px] rounded-xl border border-hairline bg-canvas text-ink inline-flex items-center justify-center gap-1.5 text-xs hover:border-hairline-strong cursor-pointer"
+              >
+                <Lightbulb size={15} strokeWidth={1.5} />
+                <span>تلميح</span>
               </button>
             </div>
           )}
-
-          {/* Quiet Manual Mode Toggle */}
-          <div className="pt-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                const next = !manualMode;
-                setManualMode(next);
-                if (next) engineRef.current?.stopMicImmediate();
-              }}
-              className="min-h-[40px] px-3 text-xs text-ink-muted hover:text-accent underline underline-offset-4 cursor-pointer"
-            >
-              {manualMode ? 'تفعيل الميكروفون' : 'الوضع اليدوي بدون ميكروفون'}
-            </button>
-          </div>
         </div>
-
-        {/* Whisper-quiet single-line privacy note */}
-        <p className="text-[11px] text-ink-muted leading-relaxed max-w-lg mx-auto">
-          يُعالج الصوت عبر خدمة المتصفح ولا يُسجَّل في خوادم مِداد · يقيّم التعرّف دقّة الكلمات فقط لا أحكام التجويد التفصيلية.
-        </p>
       </section>
 
-      {/* Collapsible Settings Bottom Sheet (Progressive Disclosure) */}
+      {/* Simplified Settings Sheet — STRICTLY MAX 5 CONTROLS */}
       <AnimatePresence>
         {settingsOpen && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="إعدادات الجلسة"
+            aria-label="إعدادات المختبر"
             className="fixed inset-0 z-layer-sheet flex items-end md:items-center justify-center p-0 md:p-6"
           >
             <motion.div
@@ -1273,11 +1481,11 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
               className="relative z-10 w-full md:max-w-lg max-h-[88dvh] bg-sheet border border-hairline rounded-t-2xl md:rounded-2xl flex flex-col overflow-hidden safe-pb"
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-hairline shrink-0">
-                <h2 className="text-base font-medium text-ink">إعدادات الجلسة</h2>
+                <h2 className="text-base font-medium text-ink">إعدادات المختبر</h2>
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(false)}
-                  aria-label="إغلاق إعدادات الجلسة"
+                  aria-label="إغلاق الإعدادات"
                   className="w-11 h-11 rounded-lg inline-flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer"
                 >
                   <X size={18} strokeWidth={1.5} />
@@ -1285,271 +1493,187 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
               </div>
 
               <div className="overflow-y-auto px-5 py-5 space-y-5 text-xs">
-                {/* Optional Khatma Link Toggle */}
-                <div className="rounded-xl border border-hairline bg-canvas p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <p className="text-sm font-medium text-ink">ربط بالختمة الحالية</p>
-                      <p className="text-[11px] text-ink-muted">
-                        اختياري — يحسب الصفحة الجديدة مرة واحدة فقط دون مضاعفة عند التكرار
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={prefs.khatmaLinkEnabled}
-                      disabled={khatmaPlans.length === 0}
-                      onClick={() => onUpdatePrefs({khatmaLinkEnabled: !prefs.khatmaLinkEnabled})}
-                      className={`min-h-[40px] px-3.5 rounded-lg border shrink-0 cursor-pointer disabled:opacity-45 ${
-                        prefs.khatmaLinkEnabled
-                          ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
-                          : 'border-hairline bg-sheet text-ink-secondary'
-                      }`}
-                    >
-                      {prefs.khatmaLinkEnabled ? 'مفعّل' : 'متوقف'}
-                    </button>
-                  </div>
-
-                  {khatmaPlans.length === 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSettingsOpen(false);
-                        onOpenKhatma?.();
-                      }}
-                      className="text-xs text-accent underline underline-offset-4 cursor-pointer"
-                    >
-                      لا توجد ختمة نشطة — أنشئ ختمة
-                    </button>
-                  ) : prefs.khatmaLinkEnabled && khatmaPlans.length > 1 ? (
-                    <select
-                      value={linkedPlan?.id ?? ''}
-                      onChange={(e) => onUpdatePrefs({linkedKhatmaPlanId: e.target.value})}
-                      className="min-h-[44px] w-full rounded-lg border border-hairline bg-sheet px-3 text-[16px] sm:text-xs text-ink"
-                    >
-                      {khatmaPlans.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.title} (ص {formatMushafNumber(p.currentPage, useArabicIndic)})
-                        </option>
-                      ))}
-                    </select>
-                  ) : null}
+                {/* 1. الموضع */}
+                <div className="space-y-2">
+                  <span className="text-sm font-medium text-ink block">١. الموضع</span>
+                  <VoiceRangeSelector
+                    rangeKind={prefs.rangeKind}
+                    surahNumber={prefs.surahNumber}
+                    fromAyah={prefs.fromAyah}
+                    toAyah={prefs.toAyah}
+                    pageNumber={prefs.pageNumber}
+                    useArabicIndic={useArabicIndic}
+                    onChange={(patch) => onUpdatePrefs({...patch, khatmaLinkEnabled: false})}
+                  />
                 </div>
 
-                {/* Reciter */}
-                <label className="block space-y-1.5">
-                  <span className="text-ink font-medium">القارئ</span>
-                  <select
-                    value={prefs.reciterId}
-                    onChange={(e) => onUpdatePrefs({reciterId: e.target.value})}
-                    className="min-h-[48px] w-full rounded-xl border border-hairline bg-canvas px-3 text-[16px] sm:text-sm text-ink"
-                  >
-                    {syncedReciters.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.nameAr} — {r.styleAr}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                {/* Speed */}
+                {/* 2. التكرار */}
                 <div className="space-y-2">
-                  <span className="text-ink font-medium block">سرعة القراءة</span>
+                  <span className="text-sm font-medium text-ink block">٢. التكرار</span>
                   <div className="grid grid-cols-4 gap-2">
-                    {SPEED_OPTIONS.map((spd) => (
+                    {REPEAT_OPTIONS.map((num) => (
                       <button
-                        key={spd}
+                        key={num}
                         type="button"
-                        onClick={() => onUpdatePrefs({playbackRate: spd})}
-                        className={`min-h-[44px] rounded-xl border tabular-nums cursor-pointer ${
-                          prefs.playbackRate === spd
-                            ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
+                        aria-pressed={prefs.eachAyahRepeats === num}
+                        onClick={() => onUpdatePrefs({eachAyahRepeats: num})}
+                        className={`min-h-[52px] rounded-xl border text-sm font-medium tabular-nums cursor-pointer ${
+                          prefs.eachAyahRepeats === num
+                            ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
                             : 'border-hairline bg-canvas text-ink-secondary'
                         }`}
                       >
-                        <span dir="ltr" className="bidi-ltr">{spd}x</span>
+                        {formatMushafNumber(num, useArabicIndic)}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                {/* Sensitivity & Listen loops */}
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block space-y-1.5">
-                    <span className="text-ink font-medium">حساسية التصحيح</span>
-                    <select
-                      value={prefs.sensitivity}
-                      onChange={(e) =>
-                        onUpdatePrefs({sensitivity: e.target.value as MatchSensitivity})
-                      }
-                      className="min-h-[48px] w-full rounded-xl border border-hairline bg-canvas px-3 text-[16px] sm:text-sm text-ink"
-                    >
-                      <option value="relaxed">متساهل (٧٢٪)</option>
-                      <option value="balanced">متوازن (٨٠٪)</option>
-                      <option value="strict">دقيق (٩٠٪)</option>
-                    </select>
-                  </label>
-
-                  <label className="block space-y-1.5">
-                    <span className="text-ink font-medium">استماع قبل الترديد</span>
-                    <select
-                      value={prefs.listenBeforeRepeat}
-                      onChange={(e) =>
-                        onUpdatePrefs({
-                          listenBeforeRepeat: Number(e.target.value) as 1 | 2 | 3,
-                        })
-                      }
-                      className="min-h-[48px] w-full rounded-xl border border-hairline bg-canvas px-3 text-[16px] sm:text-sm text-ink"
-                    >
-                      <option value={1}>مرة واحدة</option>
-                      <option value={2}>مرتين</option>
-                      <option value={3}>ثلاث مرات</option>
-                    </select>
-                  </label>
-                </div>
-
-                {/* Repeats */}
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block space-y-1.5">
-                    <span className="text-ink font-medium">تكرار كل آية</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10}
-                      value={prefs.eachAyahRepeats}
-                      onChange={(e) =>
-                        onUpdatePrefs({
-                          eachAyahRepeats: Math.max(1, Math.min(10, Number(e.target.value) || 1)),
-                        })
-                      }
-                      className="min-h-[48px] w-full rounded-xl border border-hairline bg-canvas px-3 text-center text-[16px] text-ink tabular-nums"
-                    />
-                  </label>
-                  <label className="block space-y-1.5">
-                    <span className="text-ink font-medium">تكرار النطاق</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10}
-                      value={prefs.blockRepeats}
-                      onChange={(e) =>
-                        onUpdatePrefs({
-                          blockRepeats: Math.max(1, Math.min(10, Number(e.target.value) || 1)),
-                        })
-                      }
-                      className="min-h-[48px] w-full rounded-xl border border-hairline bg-canvas px-3 text-center text-[16px] text-ink tabular-nums"
-                    />
-                  </label>
-                </div>
-
-                {/* Dialect & Echo buffer */}
-                <label className="block space-y-1.5">
-                  <span className="text-ink font-medium">اللهجة</span>
-                  <select
-                    value={prefs.locale}
-                    onChange={(e) => onUpdatePrefs({locale: e.target.value as SpeechLocale})}
-                    className="min-h-[48px] w-full rounded-xl border border-hairline bg-canvas px-3 text-[16px] sm:text-sm text-ink"
+                {/* 3. تقطيع الآيات الطويلة + فاصل الترديد */}
+                <div className="space-y-2.5">
+                  <span className="text-sm font-medium text-ink block">٣. تقطيع الآيات الطويلة</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={prefs.chunkLongAyahs}
+                    onClick={() => onUpdatePrefs({chunkLongAyahs: !prefs.chunkLongAyahs})}
+                    className={`w-full min-h-[52px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
+                      prefs.chunkLongAyahs
+                        ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
+                        : 'border-hairline bg-canvas text-ink-secondary'
+                    }`}
                   >
-                    <option value="ar-SA">العربية الفصحى (ar-SA)</option>
-                    <option value="ar-EG">العربية المصرية (ar-EG)</option>
-                  </select>
-                </label>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-ink font-medium">فاصل الصدى بعد صوت الشيخ</span>
-                    <span dir="ltr" className="bidi-ltr text-accent tabular-nums">
-                      {prefs.echoBufferMs}ms
-                    </span>
+                    <span>تقطيع تلقائي عند الوقف والتنفّس</span>
+                    <span>{prefs.chunkLongAyahs ? 'مفعّل' : 'متوقف'}</span>
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        ['comfortable', 'فاصل مريح'],
+                        ['long', 'فاصل طويل'],
+                      ] as ReadonlyArray<readonly [EchoPausePreset, string]>
+                    ).map(([preset, label]) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        aria-pressed={prefs.pausePreset === preset}
+                        onClick={() => onUpdatePrefs({pausePreset: preset})}
+                        className={`min-h-[48px] rounded-xl border cursor-pointer ${
+                          prefs.pausePreset === preset
+                            ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
+                            : 'border-hairline bg-canvas text-ink-secondary'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
-                  <input
-                    type="range"
-                    min={250}
-                    max={700}
-                    step={25}
-                    value={prefs.echoBufferMs}
-                    onChange={(e) => onUpdatePrefs({echoBufferMs: Number(e.target.value)})}
-                    className="midad-slider w-full cursor-pointer"
-                  />
-                  <p className="text-[11px] text-ink-muted">
-                    ارفع الفاصل نحو 550–700ms عند استخدام سماعات البلوتوث لمنع التقاط صدى صوت الشيخ.
-                  </p>
                 </div>
 
-                {/* Isolated 5-second Mic Test Tool */}
-                <MicTestPanel
-                  locale={prefs.locale}
-                  onBeforeStart={() => {
-                    if (sessionActiveRef.current) {
-                      engineRef.current?.pause();
-                      setSessionActive(false);
-                      sessionActiveRef.current = false;
-                    }
-                  }}
-                />
-
-                {/* Accessibility & Audio cues */}
+                {/* 4. سرعة الحصري */}
                 <div className="space-y-2">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={prefs.highContrastMode}
-                    onClick={() => onUpdatePrefs({highContrastMode: !prefs.highContrastMode})}
-                    className={`w-full min-h-[48px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
-                      prefs.highContrastMode
-                        ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
-                        : 'border-hairline bg-canvas text-ink-secondary'
-                    }`}
-                  >
-                    <span>وضع الكلمات الكبيرة والتباين العالي</span>
-                    <span>{prefs.highContrastMode ? 'مفعّل' : 'متوقف'}</span>
-                  </button>
+                  <span className="text-sm font-medium text-ink block">٤. سرعة الحصري</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        [1.0, 'عادي', '1.0x'],
+                        [0.85, 'أبطأ', '0.85x'],
+                      ] as const
+                    ).map(([spd, labelAr, rateLabel]) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        aria-pressed={prefs.playbackRate === spd}
+                        onClick={() => onUpdatePrefs({playbackRate: spd})}
+                        className={`min-h-[52px] rounded-xl border inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                          prefs.playbackRate === spd
+                            ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
+                            : 'border-hairline bg-canvas text-ink-secondary'
+                        }`}
+                      >
+                        <span>{labelAr}</span>
+                        <span dir="ltr" className="bidi-ltr tabular-nums">{rateLabel}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
+                {/* 5. الخيارات الذكية */}
+                <div className="space-y-2">
+                  <span className="text-sm font-medium text-ink block">٥. الخيارات الذكية</span>
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={prefs.cumulative}
-                    onClick={() => onUpdatePrefs({cumulative: !prefs.cumulative})}
-                    className={`w-full min-h-[48px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
-                      prefs.cumulative
-                        ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
-                        : 'border-hairline bg-canvas text-ink-secondary'
-                    }`}
-                  >
-                    <span>التكرار التراكمي (١ ← ١+٢ ← ١+٢+٣)</span>
-                    <span>{prefs.cumulative ? 'مفعّل' : 'متوقف'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={prefs.chimesEnabled}
-                    onClick={() => onUpdatePrefs({chimesEnabled: !prefs.chimesEnabled})}
-                    className={`w-full min-h-[48px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
-                      prefs.chimesEnabled
-                        ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
-                        : 'border-hairline bg-canvas text-ink-secondary'
-                    }`}
-                  >
-                    <span>نغمات صوتية هادئة</span>
-                    <span>{prefs.chimesEnabled ? 'مفعّل' : 'متوقف'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={prefs.voiceGuidanceEnabled}
+                    aria-checked={prefs.smartGuidanceEnabled}
                     onClick={() =>
-                      onUpdatePrefs({voiceGuidanceEnabled: !prefs.voiceGuidanceEnabled})
+                      onUpdatePrefs({smartGuidanceEnabled: !prefs.smartGuidanceEnabled})
                     }
-                    className={`w-full min-h-[48px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
-                      prefs.voiceGuidanceEnabled
-                        ? 'border-[var(--midad-accent)] bg-accent-soft text-accent'
+                    className={`w-full min-h-[52px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
+                      prefs.smartGuidanceEnabled
+                        ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
                         : 'border-hairline bg-canvas text-ink-secondary'
                     }`}
                   >
-                    <span>الإرشاد الصوتي الناطق</span>
-                    <span>{prefs.voiceGuidanceEnabled ? 'مفعّل' : 'متوقف'}</span>
+                    <span>التوجيه الصوتي والاهتزاز</span>
+                    <span>{prefs.smartGuidanceEnabled ? 'مفعّل' : 'متوقف'}</span>
+                  </button>
+
+                  {khatmaPlans.length > 0 && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.khatmaLinkEnabled}
+                      onClick={() => onUpdatePrefs({khatmaLinkEnabled: !prefs.khatmaLinkEnabled})}
+                      className={`w-full min-h-[52px] px-4 rounded-xl border flex items-center justify-between cursor-pointer ${
+                        prefs.khatmaLinkEnabled
+                          ? 'border-[var(--midad-accent)] bg-accent-soft text-accent font-medium'
+                          : 'border-hairline bg-canvas text-ink-secondary'
+                      }`}
+                    >
+                      <span>ربط بالختمة الحالية</span>
+                      <span>{prefs.khatmaLinkEnabled ? 'مفعّل' : 'متوقف'}</span>
+                    </button>
+                  )}
+
+                  {khatmaPlans.length === 0 && onOpenKhatma && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        onOpenKhatma();
+                      }}
+                      className="text-xs text-accent underline underline-offset-4 cursor-pointer px-1"
+                    >
+                      أنشئ ختمة لربط وردك اليومي
+                    </button>
+                  )}
+                </div>
+
+                {/* Quiet Bottom Utility Section: Mic Test + Manual Mode */}
+                <div className="pt-3 border-t border-hairline space-y-2.5">
+                  <MicTestPanel
+                    locale="ar-SA"
+                    onBeforeStart={() => {
+                      if (sessionActiveRef.current) {
+                        engineRef.current?.pause();
+                        setSessionActive(false);
+                        sessionActiveRef.current = false;
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    aria-pressed={manualMode}
+                    onClick={() => {
+                      const next = !manualMode;
+                      setManualMode(next);
+                      if (next) engineRef.current?.stopMicImmediate();
+                    }}
+                    className="w-full min-h-[48px] rounded-xl border border-hairline bg-canvas px-4 text-xs text-ink-secondary hover:text-ink cursor-pointer"
+                  >
+                    {manualMode
+                      ? 'الوضع اليدوي مفعّل — اضغط لتفعيل الميكروفون'
+                      : 'الوضع اليدوي (بدون ميكروفون)'}
                   </button>
                 </div>
               </div>

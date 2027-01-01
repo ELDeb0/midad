@@ -16,28 +16,52 @@
           if (theme !== 'night' && theme !== 'parchment' && theme !== 'dawn' && theme !== 'oled') {
             theme = 'night';
           }
-          var bgMap = {
-            night: '#111312',
-            parchment: '#F6F1E7',
-            dawn: '#EDE3D2',
-            oled: '#060706'
+          var paletteMap = {
+            night: { bg: '#111312', ink: '#EDE6D6', muted: '#9F9888', accent: '#C6A265', btnBg: '#231F17', hairline: 'rgba(237,230,214,0.14)' },
+            parchment: { bg: '#F6F1E7', ink: '#1E1A16', muted: '#6D655B', accent: '#8F6B2F', btnBg: '#EBE2D0', hairline: 'rgba(30,26,22,0.14)' },
+            dawn: { bg: '#EDE3D2', ink: '#2B2118', muted: '#6D5D4E', accent: '#8E622E', btnBg: '#E1D4BE', hairline: 'rgba(43,33,24,0.15)' },
+            oled: { bg: '#060706', ink: '#EDE6D6', muted: '#8E887B', accent: '#C6A265', btnBg: '#191610', hairline: 'rgba(237,230,214,0.14)' }
           };
+          var p = paletteMap[theme];
+          window.__MIDAD_BOOT_THEME__ = { theme: theme, bg: p.bg, ink: p.ink, muted: p.muted, accent: p.accent, btnBg: p.btnBg, hairline: p.hairline };
           var root = document.documentElement;
           root.setAttribute('data-theme', theme);
           var isDark = theme === 'night' || theme === 'oled';
           if (isDark) root.classList.add('dark');
           else root.classList.remove('dark');
-          root.style.backgroundColor = bgMap[theme];
+          root.style.backgroundColor = p.bg;
+          root.style.setProperty('--midad-boot-bg', p.bg);
+          root.style.setProperty('--midad-boot-ink', p.ink);
+          root.style.setProperty('--midad-boot-muted', p.muted);
+          root.style.setProperty('--midad-boot-accent', p.accent);
+          root.style.setProperty('--midad-boot-btn-bg', p.btnBg);
+          root.style.setProperty('--midad-boot-hairline', p.hairline);
           document.addEventListener('DOMContentLoaded', function () {
-            if (document.body) document.body.style.backgroundColor = bgMap[theme];
+            if (document.body) {
+              document.body.style.backgroundColor = p.bg;
+              document.body.style.color = p.ink;
+            }
           });
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', bgMap[theme]);
+          if (meta) meta.setAttribute('content', p.bg);
         } catch (e) {
           document.documentElement.style.backgroundColor = '#111312';
         }
       })();
     </script>
+    <style>
+      html,body{margin:0;padding:0;min-height:100%;}
+      #midad-boot-splash{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;box-sizing:border-box;text-align:center;background:var(--midad-boot-bg,#111312);color:var(--midad-boot-ink,#EDE6D6);font-family:'IBM Plex Sans Arabic',system-ui,-apple-system,sans-serif;}
+      #midad-boot-splash .mb-mark{color:var(--midad-boot-ink,#EDE6D6);}
+      #midad-boot-splash .mb-word{font-family:'Amiri',Georgia,serif;font-size:28px;font-weight:600;line-height:1.45;margin:0;color:var(--midad-boot-ink,#EDE6D6);}
+      #midad-boot-splash .mb-status{margin:0;font-size:13px;line-height:1.7;color:var(--midad-boot-muted,#9F9888);}
+      #midad-boot-splash .mb-track{position:relative;width:128px;height:2px;overflow:hidden;border-radius:999px;background:var(--midad-boot-hairline,rgba(237,230,214,0.14));}
+      #midad-boot-splash .mb-bar{position:absolute;inset-block:0;width:44%;border-radius:999px;background:var(--midad-boot-accent,#C6A265);animation:midadBootSlide 1.5s ease-in-out infinite;}
+      #midad-boot-splash .mb-dot{width:6px;height:6px;border-radius:999px;background:var(--midad-boot-accent,#C6A265);animation:midadBootPulse 1.6s ease-in-out infinite;}
+      @keyframes midadBootSlide{0%{transform:translateX(-110%);opacity:.45;}50%{opacity:1;}100%{transform:translateX(230%);opacity:.45;}}
+      @keyframes midadBootPulse{0%,100%{opacity:.35;transform:scale(.9);}50%{opacity:1;transform:scale(1.1);}}
+      @media (prefers-reduced-motion:reduce){#midad-boot-splash .mb-bar,#midad-boot-splash .mb-dot{animation:none;opacity:.85;}}
+    </style>
     <meta
       name="description"
       content="اقرأ القرآن الكريم واستمع لتلاوات موثّقة مع التفسير والترجمة وأدوات الحفظ في مصحف رقمي هادئ يعمل دون اتصال، مجاني تماماً وبلا إعلانات أو تتبع."
@@ -146,7 +170,141 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="midad-boot-splash" dir="rtl" role="status" aria-live="polite" aria-label="جاري تحميل المصحف">
+        <svg class="mb-mark" width="52" height="52" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M5 12V7.5C5 6.12 6.12 5 7.5 5H12" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.22" />
+          <path d="M35 12V7.5C35 6.12 33.88 5 32.5 5H28" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.22" />
+          <path d="M5 28V32.5C5 33.88 6.12 35 7.5 35H12" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.22" />
+          <path d="M35 28V32.5C35 33.88 33.88 35 32.5 35H28" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.22" />
+          <path d="M20 31.8C16.6 29.4 11.4 28.9 7.2 30.2V25.2C11.4 23.9 16.6 24.4 20 26.8C23.4 24.4 28.6 23.9 32.8 25.2V30.2C28.6 28.9 23.4 29.4 20 31.8Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+          <path d="M20 26.8V31.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+          <path d="M20 11.2L24.2 19.6L20 26.4L15.8 19.6L20 11.2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+          <path d="M20 11.6V20.6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
+          <circle cx="20" cy="6.8" r="1.9" fill="var(--midad-boot-accent, #C6A265)" />
+        </svg>
+        <p class="mb-word">مِداد</p>
+        <div class="mb-track" aria-hidden="true"><span class="mb-bar"></span></div>
+        <p class="mb-status" id="midad-boot-status">جاري تحميل المصحف...</p>
+      </div>
+    </div>
+    <script>
+      (function () {
+        window.__MIDAD_MOUNTED__ = false;
+        var recoveryShown = false;
+
+        function isSafeAppShellCache(name) {
+          var lower = String(name || '').toLowerCase();
+          if (
+            lower.indexOf('quran') !== -1 ||
+            lower.indexOf('tafsir') !== -1 ||
+            lower.indexOf('audio') !== -1 ||
+            lower.indexOf('translation') !== -1 ||
+            lower.indexOf('font') !== -1 ||
+            lower.indexOf('offline') !== -1
+          ) {
+            return false;
+          }
+          return (
+            lower.indexOf('workbox-precache') !== -1 ||
+            lower.indexOf('midad-app-shell') !== -1 ||
+            lower.indexOf('midad-static-assets') !== -1
+          );
+        }
+
+        function performFreshAppReload() {
+          var tasks = [];
+          if (typeof caches !== 'undefined' && caches.keys) {
+            tasks.push(
+              caches.keys().then(function (names) {
+                return Promise.all(
+                  names.map(function (n) {
+                    return isSafeAppShellCache(n) ? caches.delete(n) : Promise.resolve(false);
+                  })
+                );
+              }).catch(function () { return null; })
+            );
+          }
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            tasks.push(
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister().catch(function () { return false; }); }));
+              }).catch(function () { return null; })
+            );
+          }
+          Promise.all(tasks).finally(function () {
+            try {
+              var u = new URL(window.location.href);
+              u.searchParams.set('v_upd', String(Date.now()));
+              window.location.replace(u.toString());
+            } catch (e) {
+              window.location.reload();
+            }
+          });
+        }
+
+        function showBootRecovery() {
+          if (window.__MIDAD_MOUNTED__ || recoveryShown) return;
+          recoveryShown = true;
+          var rootEl = document.getElementById('root');
+          if (!rootEl) return;
+          var t = window.__MIDAD_BOOT_THEME__ || { bg: '#111312', ink: '#EDE6D6', muted: '#9F9888', accent: '#C6A265', btnBg: '#231F17', hairline: 'rgba(237,230,214,0.14)' };
+          rootEl.innerHTML =
+            '<div dir="rtl" role="alert" style="min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:' + t.bg + ';color:' + t.ink + ';font-family:\'IBM Plex Sans Arabic\',system-ui,-apple-system,sans-serif;text-align:center;">' +
+            '<div style="max-width:380px;width:100%;display:flex;flex-direction:column;align-items:center;gap:16px;">' +
+            '<svg width="46" height="46" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+            '<path d="M5 12V7.5C5 6.12 6.12 5 7.5 5H12" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.22"/>' +
+            '<path d="M35 12V7.5C35 6.12 33.88 5 32.5 5H28" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.22"/>' +
+            '<path d="M5 28V32.5C5 33.88 6.12 35 7.5 35H12" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.22"/>' +
+            '<path d="M35 28V32.5C35 33.88 33.88 35 32.5 35H28" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.22"/>' +
+            '<path d="M20 31.8C16.6 29.4 11.4 28.9 7.2 30.2V25.2C11.4 23.9 16.6 24.4 20 26.8C23.4 24.4 28.6 23.9 32.8 25.2V30.2C28.6 28.9 23.4 29.4 20 31.8Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>' +
+            '<path d="M20 26.8V31.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>' +
+            '<path d="M20 11.2L24.2 19.6L20 26.4L15.8 19.6L20 11.2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>' +
+            '<path d="M20 11.6V20.6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>' +
+            '<circle cx="20" cy="6.8" r="1.9" fill="' + t.accent + '"/></svg>' +
+            '<h1 style="font-family:\'Amiri\',Georgia,serif;font-size:22px;font-weight:700;margin:0;line-height:1.5;">تعذّر فتح هذه النسخة — اضغط لتحديث التطبيق</h1>' +
+            '<p style="font-size:13px;color:' + t.muted + ';line-height:1.8;margin:0;">بياناتك وفواصلك وملاحظاتك والمصحف المحمّل محفوظة بأمان تام على جهازك ولن تُمس.</p>' +
+            '<button id="midad-watchdog-reload" type="button" style="min-height:50px;padding:0 28px;border-radius:12px;border:1px solid ' + t.accent + ';background:' + t.btnBg + ';color:' + t.accent + ';font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;">تحديث التطبيق الآن</button>' +
+            '</div></div>';
+          var btn = document.getElementById('midad-watchdog-reload');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              btn.setAttribute('disabled', 'disabled');
+              btn.textContent = 'جاري تحديث التطبيق...';
+              performFreshAppReload();
+            });
+          }
+        }
+
+        window.addEventListener('error', function (ev) {
+          if (window.__MIDAD_MOUNTED__) return;
+          var target = ev && ev.target;
+          var isScriptError = target && target.tagName === 'SCRIPT';
+          var msg = String((ev && ev.message) || '');
+          if (
+            isScriptError ||
+            /ChunkLoadError|dynamically imported module|Importing a module script failed|SyntaxError/i.test(msg)
+          ) {
+            showBootRecovery();
+          }
+        }, true);
+
+        window.addEventListener('unhandledrejection', function (ev) {
+          if (window.__MIDAD_MOUNTED__) return;
+          var reason = ev && ev.reason;
+          var msg = reason && (reason.message || String(reason));
+          if (/ChunkLoadError|dynamically imported module|Importing a module script failed/i.test(String(msg || ''))) {
+            showBootRecovery();
+          }
+        });
+
+        window.setTimeout(function () {
+          if (!window.__MIDAD_MOUNTED__) {
+            showBootRecovery();
+          }
+        }, 9000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

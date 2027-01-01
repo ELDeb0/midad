@@ -130,9 +130,11 @@ export function parseRoute(pathname: string, search = ''): ParsedRoute {
   if (cleanPath === '/hifz') {
     const rawMode = (params.get('mode') ?? '').toLowerCase();
     const hifzMode: ParsedRoute['hifzMode'] =
-      rawMode === 'echo' || rawMode === 'reveal' || rawMode === 'revision' || rawMode === 'mutashabihat'
-        ? rawMode
-        : undefined;
+      rawMode === 'repeat'
+        ? 'echo'
+        : rawMode === 'echo' || rawMode === 'reveal' || rawMode === 'revision' || rawMode === 'mutashabihat'
+          ? rawMode
+          : undefined;
     const rawPage = Number(params.get('page'));
     const rawSurah = Number(params.get('surah'));
     const rawAyah = Number(params.get('ayah'));

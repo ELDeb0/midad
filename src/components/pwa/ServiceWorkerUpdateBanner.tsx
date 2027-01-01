@@ -1,17 +1,16 @@
 import React, {useEffect, useState} from 'react';
 import {RefreshCw, X} from 'lucide-react';
 import {applyServiceWorkerUpdate} from '../../platform/swUpdater';
-import {UpdatingOverlay} from './UpdatingOverlay';
 
 /**
  * Calm Service Worker update banner.
  * Only displays when a genuine waiting worker is present on an existing installation
- * (never on first install), and shows a theme-matched overlay during atomic handover.
+ * (never on first install). Tapping "تحديث" synchronously paints the framework-free
+ * DOM overlay inside `applyServiceWorkerUpdate` before sending SKIP_WAITING.
  */
 export const ServiceWorkerUpdateBanner: React.FC = () => {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const [updating, setUpdating] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -46,15 +45,10 @@ export const ServiceWorkerUpdateBanner: React.FC = () => {
     };
   }, []);
 
-  if (updating) {
-    return <UpdatingOverlay />;
-  }
-
   if (!waitingWorker || dismissed) return null;
 
   const handleApplyUpdate = () => {
-    setUpdating(true);
-    applyServiceWorkerUpdate(waitingWorker);
+    void applyServiceWorkerUpdate(waitingWorker);
   };
 
   return (

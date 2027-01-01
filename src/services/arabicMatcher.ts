@@ -275,7 +275,7 @@ const UTHMANIC_PHRASE_SPLITS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 const ORNAMENTAL_OR_WAQF_REGEX =
-  /[\u06D6-\u06ED\u06DD\u06DE\u06E9\u0600-\u0605\u0610-\u061A\u0640\u200C-\u200F\u202A-\u202E\uFEFF]/g;
+  /[\u06D6-\u06ED\u06DD\u06DE\u06E9\u0600-\u0605\u0610-\u061A\u0640\u0660-\u0669\u08D3-\u08FF\u200B-\u200F\u202A-\u202E\uFEFF]/g;
 // Harakat EXCEPT dagger alif (\u0670) so we can produce dual Variant A/B cleanly
 const HARAKAT_EXCEPT_DAGGER_REGEX = /[\u064B-\u065F]/g;
 const NON_ARABIC_WORD_REGEX = /[^\u0621-\u064A\s]+/g;

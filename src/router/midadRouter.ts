@@ -180,6 +180,7 @@ export function parseRoute(pathname: string, search = ''): ParsedRoute {
   }
   if (cleanPath === '/forgot-password') return {view: 'forgotPassword'};
   if (cleanPath === '/auth/action') return {view: 'authAction'};
+  if (cleanPath === '/feedback/inbox') return {view: 'feedbackInbox'};
   if (cleanPath === '/feedback') {
     const rawRef = (params.get('ref') ?? '').trim();
     const safeRef =
@@ -298,6 +299,8 @@ export function buildRoutePath(route: ParsedRoute): string {
         return `/feedback?ref=${encodeURIComponent(route.feedbackRef)}`;
       }
       return '/feedback';
+    case 'feedbackInbox':
+      return '/feedback/inbox';
     case 'sadaqah':
       return route.sadaqahTab === 'wall' ? '/sadaqah?tab=wall' : '/sadaqah';
     case 'sadaqahSubmit':
@@ -364,6 +367,8 @@ export function getViewTitleAr(view: AppView, settingsSection?: SettingsSectionI
       return 'تأكيد إجراء الحساب';
     case 'feedback':
       return 'صندوق الشكاوى والاقتراحات';
+    case 'feedbackInbox':
+      return 'الشكاوى والاقتراحات الواردة';
     case 'sadaqah':
       return 'الصدقة الجارية ودعاء الميت';
     case 'sadaqahSubmit':

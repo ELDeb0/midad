@@ -80,11 +80,21 @@ export interface AudioHandleLike {
   src: string;
   playbackRate: number;
   duration: number;
+  currentTime?: number;
   onended: (() => void) | null;
   onerror: (() => void) | null;
+  onloadedmetadata?: (() => void) | null;
+  oncanplay?: (() => void) | null;
   play(): Promise<void>;
   pause(): void;
   load?(): void;
+}
+
+export interface VoiceEnvDiagnostics {
+  isSecureContext: boolean;
+  speechSupported: boolean;
+  inIframe: boolean;
+  micPermission: 'granted' | 'denied' | 'prompt' | 'unknown';
 }
 
 export interface VoiceEngineSnapshot {
@@ -220,6 +230,51 @@ function defaultAudioFactory(): AudioHandleLike | null {
   return audio as unknown as AudioHandleLike;
 }
 
+export function isInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export async function diagnoseVoiceEnvironment(): Promise<VoiceEnvDiagnostics> {
+  const speechSupported = isSpeechRecognitionSupported();
+  const inIframe = isInIframe();
+  const secure =
+    typeof window === 'undefined' ? false : Boolean(window.isSecureContext);
+  let micPermission: VoiceEnvDiagnostics['micPermission'] = 'unknown';
+
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.permissions &&
+    typeof navigator.permissions.query === 'function'
+  ) {
+    try {
+      const status = await navigator.permissions.query({
+        name: 'microphone' as PermissionName,
+      });
+      if (
+        status.state === 'granted' ||
+        status.state === 'denied' ||
+        status.state === 'prompt'
+      ) {
+        micPermission = status.state;
+      }
+    } catch {
+      micPermission = 'unknown';
+    }
+  }
+
+  return {
+    isSecureContext: secure,
+    speechSupported,
+    inIframe,
+    micPermission,
+  };
+}
+
 let sharedAudioCtx: AudioContext | null = null;
 
 export function getSharedVoiceAudioContext(): AudioContext | null {
@@ -241,6 +296,22 @@ export function getSharedVoiceAudioContext(): AudioContext | null {
     return sharedAudioCtx;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Suspends the shared Web Audio API context BEFORE opening SpeechRecognition.
+ * Prevents mobile Chrome/Safari/iOS from holding the hardware audio session hostage
+ * and silently muting the speech recognizer.
+ */
+export async function suspendSharedVoiceAudioContext(): Promise<void> {
+  if (!sharedAudioCtx) return;
+  if (sharedAudioCtx.state === 'running') {
+    try {
+      await sharedAudioCtx.suspend();
+    } catch {
+      // Safe no-op when suspension is unsupported
+    }
   }
 }
 
@@ -370,8 +441,12 @@ export class VoiceRecitationEngine {
   private readonly clearTimeoutFn: (id: number) => void;
   private readonly callbacks: VoiceEngineCallbacks;
 
+  private static readonly MAX_ALTERNATIVES = 5;
   private recognition: SpeechRecognitionLike | null = null;
   private audio: AudioHandleLike | null = null;
+  private sliceAudio: AudioHandleLike | null = null;
+  private sliceRafId: number | null = null;
+  private sliceTimerId: number | null = null;
   private activeSegmentSource: AudioBufferSourceNode | null = null;
   private activeSegmentGain: GainNode | null = null;
   private sessionToken = 0;
@@ -383,7 +458,10 @@ export class VoiceRecitationEngine {
   private wantsListening = false;
   private accumulatedFinal = '';
   private committedFinals = new Map<number, string>();
-  private committedAltFinals: Array<Map<number, string>> = [new Map(), new Map(), new Map()];
+  private committedAltFinals: Array<Map<number, string>> = Array.from(
+    {length: VoiceRecitationEngine.MAX_ALTERNATIVES},
+    () => new Map<number, string>()
+  );
   private silenceTimerId: number | null = null;
   private maxListenTimerId: number | null = null;
   private onstartWatchdogId: number | null = null;
@@ -453,10 +531,17 @@ export class VoiceRecitationEngine {
     });
   }
 
+  private createEmptyAltFinals(): Array<Map<number, string>> {
+    return Array.from(
+      {length: VoiceRecitationEngine.MAX_ALTERNATIVES},
+      () => new Map<number, string>()
+    );
+  }
+
   resetTranscript(): void {
     this.accumulatedFinal = '';
     this.committedFinals.clear();
-    this.committedAltFinals = [new Map(), new Map(), new Map()];
+    this.committedAltFinals = this.createEmptyAltFinals();
     this.patch({
       interimTranscript: '',
       finalTranscript: '',
@@ -576,10 +661,33 @@ export class VoiceRecitationEngine {
       }
     }
 
+    if (this.sliceRafId !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this.sliceRafId);
+      this.sliceRafId = null;
+    }
+    if (this.sliceTimerId !== null) {
+      this.clearTimeoutFn(this.sliceTimerId);
+      this.sliceTimerId = null;
+    }
+    const sAud = this.sliceAudio;
+    if (sAud) {
+      sAud.onended = null;
+      sAud.onerror = null;
+      sAud.onloadedmetadata = null;
+      sAud.oncanplay = null;
+      try {
+        sAud.pause();
+      } catch {
+        // Ignore
+      }
+    }
+
     const aud = this.audio;
     if (aud) {
       aud.onended = null;
       aud.onerror = null;
+      aud.onloadedmetadata = null;
+      aud.oncanplay = null;
       try {
         aud.pause();
       } catch {
@@ -766,6 +874,156 @@ export class VoiceRecitationEngine {
   }
 
   /**
+   * Plays an exact verified millisecond slice [startMs, endMs] from a chapter MP3 URL
+   * using HTTP byte-range seeking (Accept-Ranges: bytes). Never downloads a 200MB file
+   * into memory, and pauses cleanly right at endMs.
+   */
+  async playAyahSliceUrl(
+    url: string,
+    startMs: number,
+    endMs: number,
+    playbackRate = 1.0,
+    announcementAr = 'استمع إلى المقطع'
+  ): Promise<{completed: boolean; durationMs: number; token: number}> {
+    const token = this.bumpAndClear();
+    const safeStartSec = Math.max(0, startMs / 1000);
+    const safeEndSec = Math.max(safeStartSec + 0.15, endMs / 1000);
+    const safeRate = Math.max(0.5, Math.min(1.5, playbackRate));
+    const effectiveMs = Math.round(((safeEndSec - safeStartSec) * 1000) / safeRate);
+
+    this.patch({
+      state: 'sheikh_reciting',
+      isMicOpen: false,
+      isAudioActive: false,
+      isSpeechActive: false,
+      isMicTesting: false,
+      errorCode: null,
+      errorMessageAr: null,
+      announcementAr,
+    });
+
+    if (!url || !url.trim()) {
+      return {completed: false, durationMs: 0, token};
+    }
+
+    return new Promise((resolve) => {
+      if (!this.sliceAudio) {
+        this.sliceAudio = this.audioFactory();
+      }
+      const aud = this.sliceAudio;
+      if (!aud) {
+        resolve({completed: false, durationMs: 0, token});
+        return;
+      }
+
+      let settled = false;
+      const clearWatch = () => {
+        if (this.sliceRafId !== null && typeof window !== 'undefined') {
+          window.cancelAnimationFrame(this.sliceRafId);
+          this.sliceRafId = null;
+        }
+        if (this.sliceTimerId !== null) {
+          this.clearTimeoutFn(this.sliceTimerId);
+          this.sliceTimerId = null;
+        }
+      };
+
+      const finish = (completed: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearWatch();
+        aud.onended = null;
+        aud.onerror = null;
+        aud.onloadedmetadata = null;
+        aud.oncanplay = null;
+        try {
+          aud.pause();
+        } catch {
+          // Ignore
+        }
+        if (completed && this.sessionToken === token) {
+          this.patch({lastDurationMs: effectiveMs});
+          this.callbacks.onSheikhEnded?.(effectiveMs);
+        }
+        resolve({
+          completed: completed && this.sessionToken === token,
+          durationMs: effectiveMs,
+          token,
+        });
+      };
+
+      const startEndWatcher = () => {
+        const poll = () => {
+          if (settled || this.sessionToken !== token) {
+            finish(false);
+            return;
+          }
+          const ct = typeof aud.currentTime === 'number' ? aud.currentTime : 0;
+          if (ct >= safeEndSec - 0.025) {
+            finish(true);
+            return;
+          }
+          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+            this.sliceRafId = window.requestAnimationFrame(poll);
+          }
+        };
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          this.sliceRafId = window.requestAnimationFrame(poll);
+        }
+        // Hard safety timer in case tab throttles rAF
+        this.sliceTimerId = this.setTimeoutFn(() => {
+          finish(this.sessionToken === token);
+        }, effectiveMs + 600);
+      };
+
+      aud.onerror = () => finish(false);
+      aud.onended = () => finish(this.sessionToken === token);
+
+      const beginPlayback = () => {
+        if (settled || this.sessionToken !== token) return finish(false);
+        try {
+          aud.currentTime = safeStartSec;
+          aud.playbackRate = safeRate;
+          const p = aud.play();
+          if (p && typeof p.then === 'function') {
+            p.then(() => {
+              if (settled || this.sessionToken !== token) return;
+              startEndWatcher();
+            }).catch(() => finish(false));
+          } else {
+            startEndWatcher();
+          }
+        } catch {
+          finish(false);
+        }
+      };
+
+      const sameSrc = aud.src === url;
+      if (sameSrc && Number.isFinite(aud.duration) && aud.duration > safeEndSec - 0.5) {
+        beginPlayback();
+      } else {
+        let kicked = false;
+        const onReady = () => {
+          if (kicked) return;
+          kicked = true;
+          aud.onloadedmetadata = null;
+          aud.oncanplay = null;
+          beginPlayback();
+        };
+        aud.onloadedmetadata = onReady;
+        aud.oncanplay = onReady;
+        try {
+          aud.src = url;
+          aud.playbackRate = safeRate;
+          aud.load?.();
+        } catch {
+          finish(false);
+        }
+      }
+    });
+  }
+
+  /**
    * Plays an optional gentle cue and/or spoken Arabic guidance while keeping the mic closed.
    */
   async emitFeedback(
@@ -805,7 +1063,7 @@ export class VoiceRecitationEngine {
     if (opts.resetTranscript !== false) {
       this.accumulatedFinal = '';
       this.committedFinals.clear();
-      this.committedAltFinals = [new Map(), new Map(), new Map()];
+      this.committedAltFinals = this.createEmptyAltFinals();
       this.patch({
         interimTranscript: '',
         finalTranscript: '',
@@ -828,10 +1086,10 @@ export class VoiceRecitationEngine {
     this.schedule(
       delayMs,
       () => {
-        if (opts.playReadyChime !== false && this.snapshot.chimesEnabled) {
-          this.playCueFn('mic_ready');
-        }
-        this.beginRecognitionSession(token, opts.silenceTimeoutMs, opts.maxListeningMs, false);
+        // Deliberately DO NOT resume AudioContext / play a Web Audio chime right before
+        // calling recognition.start() — keeping AudioContext suspended releases the hardware
+        // audio route so SpeechRecognition actually captures spoken words on Chrome/Safari.
+        void this.beginRecognitionSession(token, opts.silenceTimeoutMs, opts.maxListeningMs, false);
       },
       token
     );
@@ -847,6 +1105,7 @@ export class VoiceRecitationEngine {
     const token = this.bumpAndClear();
     this.accumulatedFinal = '';
     this.committedFinals.clear();
+    this.committedAltFinals = this.createEmptyAltFinals();
     this.patch({
       state: 'starting_mic',
       isMicOpen: false,
@@ -856,12 +1115,13 @@ export class VoiceRecitationEngine {
       interimTranscript: '',
       finalTranscript: '',
       combinedTranscript: '',
+      combinedAlternatives: [],
       errorCode: null,
       errorMessageAr: null,
       announcementAr: 'اختبار الميكروفون جارٍ لمدة خمس ثوانٍ',
     });
 
-    this.beginRecognitionSession(token, undefined, durationMs, true);
+    void this.beginRecognitionSession(token, undefined, durationMs, true);
     return token;
   }
 
@@ -879,27 +1139,65 @@ export class VoiceRecitationEngine {
   ): void {
     if (this.sessionToken !== token) return;
 
-    const rec = this.recognitionFactory();
-    if (!rec) {
-      this.patch({
-        state: 'unsupported_or_error',
-        manualFallbackRequired: true,
-        isMicOpen: false,
-        isMicTesting: false,
-        errorCode: 'unsupported',
-        errorMessageAr:
-          'المتصفح الحالي لا يدعم التعرّف الصوتي العربي المباشر. يمكنك المتابعة بالوضع اليدوي بدون ميكروفون.',
-        announcementAr: 'التعرّف الصوتي غير مدعوم، تم تفعيل الوضع اليدوي',
-      });
+    // Release HTMLAudioElement synchronously BEFORE rec.start()
+    if (this.audio) {
+      try {
+        this.audio.pause();
+        if (typeof this.audio.currentTime === 'number') {
+          this.audio.currentTime = 0;
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    if (this.sliceAudio) {
+      try {
+        this.sliceAudio.pause();
+      } catch {
+        // Ignore
+      }
+    }
+
+    const launchNow = () => {
+      if (this.sessionToken !== token) return;
+      const rec = this.recognitionFactory();
+      if (!rec) {
+        this.patch({
+          state: 'unsupported_or_error',
+          manualFallbackRequired: true,
+          isMicOpen: false,
+          isMicTesting: false,
+          errorCode: 'unsupported',
+          errorMessageAr:
+            'المتصفح الحالي لا يدعم التعرّف الصوتي العربي المباشر. يمكنك المتابعة بالوضع اليدوي بدون ميكروفون.',
+          announcementAr: 'التعرّف الصوتي غير مدعوم، تم تفعيل الوضع اليدوي',
+        });
+        return;
+      }
+
+      this.restartCount = 0;
+      this.watchdogRetried = false;
+      this.wantsListening = true;
+      const chain = getLocaleFallbackChain(this.snapshot.locale);
+      this.localeFallbackIdx = 0;
+      this.launchRecognitionInstance(
+        rec,
+        token,
+        silenceTimeoutMs,
+        maxListeningMs,
+        chain[0],
+        isMicTest
+      );
+    };
+
+    // Only await suspend() when a Web Audio API context is genuinely running;
+    // otherwise launch synchronously to preserve browser user-gesture activation!
+    if (sharedAudioCtx && sharedAudioCtx.state === 'running') {
+      void suspendSharedVoiceAudioContext().then(launchNow);
       return;
     }
 
-    this.restartCount = 0;
-    this.watchdogRetried = false;
-    this.wantsListening = true;
-    const chain = getLocaleFallbackChain(this.snapshot.locale);
-    this.localeFallbackIdx = 0;
-    this.launchRecognitionInstance(rec, token, silenceTimeoutMs, maxListeningMs, chain[0], isMicTest);
+    launchNow();
   }
 
   private launchRecognitionInstance(
@@ -913,12 +1211,12 @@ export class VoiceRecitationEngine {
     this.attemptToken += 1;
     const attempt = this.attemptToken;
     this.committedFinals.clear();
-    this.committedAltFinals = [new Map(), new Map(), new Map()];
+    this.committedAltFinals = this.createEmptyAltFinals();
     this.recognition = rec;
     rec.lang = activeLocale;
     rec.continuous = true;
     rec.interimResults = true;
-    rec.maxAlternatives = 3;
+    rec.maxAlternatives = VoiceRecitationEngine.MAX_ALTERNATIVES;
 
     const isStale = () => this.sessionToken !== token || this.attemptToken !== attempt;
 
@@ -1063,25 +1361,33 @@ export class VoiceRecitationEngine {
     rec.onresult = (event) => {
       if (isStale() || !this.wantsListening) return;
 
+      const maxAlts = VoiceRecitationEngine.MAX_ALTERNATIVES;
       const startIdx = Math.max(0, Number.isFinite(event.resultIndex) ? event.resultIndex : 0);
-      const interimAlts: string[] = ['', '', ''];
+      const interimAlts: string[] = new Array<string>(maxAlts).fill('');
 
-      // Android Chrome duplicate transcript fix:
-      // process newly finalized segments strictly from event.resultIndex onward,
-      // while collecting up to 3 SpeechRecognition alternatives per result!
+      // Android Chrome duplicate & missing-isFinal / empty-res[0] fix:
+      // process newly emitted segments strictly from event.resultIndex onward,
+      // picking the first non-empty alternative as primary if res[0] is blank,
+      // and collecting up to 5 SpeechRecognition alternatives per result!
       for (let i = startIdx; i < event.results.length; i += 1) {
         const res = event.results[i];
         if (!res) continue;
-        const altCount = Math.min(3, Math.max(1, res.length || 1));
+        const isFinal = Boolean(res.isFinal);
+        const altCount = Math.min(maxAlts, Math.max(1, res.length || 1));
+
+        let primaryText = '';
         for (let a = 0; a < altCount; a += 1) {
           const text = (res[a]?.transcript ?? '').replace(/\s+/g, ' ').trim();
           if (!text) continue;
-          if (res.isFinal) {
-            if (a === 0) this.committedFinals.set(i, text);
+          if (!primaryText) primaryText = text;
+          if (isFinal) {
             this.committedAltFinals[a].set(i, text);
           } else {
             interimAlts[a] = mergeOverlappingTranscript(interimAlts[a], text);
           }
+        }
+        if (isFinal && primaryText) {
+          this.committedFinals.set(i, primaryText);
         }
       }
 
@@ -1096,19 +1402,20 @@ export class VoiceRecitationEngine {
       };
 
       const cleanFinal = buildFinalForAlt(this.committedFinals);
-      const cleanInterim = interimAlts[0].replace(/\s+/g, ' ').trim();
+      const firstNonEmptyInterim = interimAlts.find((t) => t.trim().length > 0) ?? '';
+      const cleanInterim = firstNonEmptyInterim.replace(/\s+/g, ' ').trim();
       const combined = mergeOverlappingTranscript(cleanFinal, cleanInterim);
 
       const altSet = new Set<string>();
       if (combined) altSet.add(combined);
-      for (let a = 0; a < 3; a += 1) {
+      for (let a = 0; a < maxAlts; a += 1) {
         const fMap = this.committedAltFinals[a].size > 0 ? this.committedAltFinals[a] : this.committedFinals;
         const fText = buildFinalForAlt(fMap);
-        const iText = (interimAlts[a] || interimAlts[0] || '').replace(/\s+/g, ' ').trim();
+        const iText = (interimAlts[a] || cleanInterim || '').replace(/\s+/g, ' ').trim();
         const merged = mergeOverlappingTranscript(fText, iText);
         if (merged) altSet.add(merged);
       }
-      const combinedAlternatives = Array.from(altSet).slice(0, 3);
+      const combinedAlternatives = Array.from(altSet).slice(0, maxAlts);
 
       this.patch({
         finalTranscript: cleanFinal,
@@ -1171,7 +1478,7 @@ export class VoiceRecitationEngine {
       // Preserve prior final text cleanly across Chrome's automatic idle cutoff
       this.accumulatedFinal = this.snapshot.finalTranscript;
       this.committedFinals.clear();
-      this.committedAltFinals = [new Map(), new Map(), new Map()];
+      this.committedAltFinals = this.createEmptyAltFinals();
 
       if (this.restartCount >= MAX_AUTO_RESTARTS) {
         this.wantsListening = false;
@@ -1274,7 +1581,7 @@ export class VoiceRecitationEngine {
     this.bumpAndClear();
     this.accumulatedFinal = '';
     this.committedFinals.clear();
-    this.committedAltFinals = [new Map(), new Map(), new Map()];
+    this.committedAltFinals = this.createEmptyAltFinals();
     this.patch({
       state: 'idle',
       isMicOpen: false,
@@ -1294,6 +1601,7 @@ export class VoiceRecitationEngine {
   dispose(): void {
     this.bumpAndClear();
     this.audio = null;
+    this.sliceAudio = null;
   }
 
   private patch(partial: Partial<VoiceEngineSnapshot>): void {

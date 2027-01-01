@@ -80,6 +80,7 @@ export type AppView =
   | 'forgotPassword'
   | 'authAction'
   | 'feedback'
+  | 'feedbackInbox'
   | 'sadaqah'
   | 'sadaqahSubmit'
   | 'sadaqahReview'

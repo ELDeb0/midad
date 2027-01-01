@@ -476,13 +476,20 @@ service cloud.firestore {
       }
     }
 
-    // --- Write-only Authenticated Complaints & Suggestions drop box ---
+    // --- Authenticated Complaints & Suggestions drop box (Admin-only inbox) ---
     match /feedback/{docId} {
-      // STRICTLY PRIVATE: nobody on the client can list, read, edit, or delete submissions!
-      allow read, update, delete: if false;
+      // Strictly owner/admin UID only — guests & regular users can never read, list, edit, or delete!
+      allow read, delete: if isAdmin();
 
-      // Signed-in user only + exact token claims & strict schema validation:
+      // Signed-in user only + exact token claims & strict schema validation (preserved verbatim):
       allow create: if isSignedIn() && isValidId(docId) && isValidFeedbackDoc(incoming());
+
+      // Admin triage updates strictly limited to status, internal adminNote, and server updatedAt
+      allow update: if isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])
+        && incoming().status in ['new', 'in_progress', 'resolved', 'archived']
+        && (!('adminNote' in incoming()) || (incoming().adminNote is string && incoming().adminNote.size() <= 500))
+        && incoming().updatedAt == request.time;
     }
 
     // --- Private moderated Sadaqah Jariyah submissions ---

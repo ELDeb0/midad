@@ -25,17 +25,20 @@ import {
   type WordDiffItem,
 } from '../../../services/arabicMatcher';
 import {
-  chunkLongAyahText,
+  LONG_AYAH_CALIBRATE_WORD_THRESHOLD,
   computeBreathingPauseMs,
-  loadAndSegmentAyahAudio,
-  type CachedAyahSegmentation,
+  resolveVerifiedAyahChunkPlan,
+  splitAyahDisplayWords,
+  type AyahChunkPlan,
   type EchoPausePreset,
-  type SegmentedAyahChunk,
+  type WaqfSafeChunk,
 } from '../../../services/ayahChunker';
 import {
   VoiceRecitationEngine,
+  diagnoseVoiceEnvironment,
   isSpeechRecognitionSupported,
   type VoiceEngineSnapshot,
+  type VoiceEnvDiagnostics,
 } from '../../../services/voiceRecitationEngine';
 import type {AyahRecord, KhatmaPlanRecord} from '../../../types';
 import {formatMushafNumber} from '../../../utils';
@@ -56,6 +59,7 @@ import {
 } from '../utils/voiceHifzPrefs';
 import {MicTestPanel} from './MicTestPanel';
 import {VoiceRangeSelector} from './VoiceRangeSelector';
+import {WaqfCalibratorModal} from './WaqfCalibratorModal';
 
 interface EchoHifzViewProps {
   prefs: VoiceHifzPreferences;
@@ -185,15 +189,30 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     toPage: number;
   } | null>(null);
 
-  // Long-ayah chunking state
-  const [activeChunks, setActiveChunks] = useState<SegmentedAyahChunk[] | null>(null);
+  // Long-ayah verified Waqf chunking & manual calibration state
+  const [activeChunks, setActiveChunks] = useState<WaqfSafeChunk[] | null>(null);
+  const [chunkPlanSource, setChunkPlanSource] = useState<AyahChunkPlan['source'] | null>(null);
   const [chunkIdx, setChunkIdx] = useState(0);
   const [isFullConnectPass, setIsFullConnectPass] = useState(false);
   const [breathingPauseSec, setBreathingPauseSec] = useState<number | null>(null);
   const [breathingPauseTotalSec, setBreathingPauseTotalSec] = useState<number>(0);
+  const [calibratorOpen, setCalibratorOpen] = useState(false);
+  const [calibratorRevision, setCalibratorRevision] = useState(0);
+  const [envDiag, setEnvDiag] = useState<VoiceEnvDiagnostics | null>(null);
+  const [envNoticeDismissed, setEnvNoticeDismissed] = useState(false);
 
   const engineRef = useRef<VoiceRecitationEngine | null>(null);
   const [engineSnap, setEngineSnap] = useState<VoiceEngineSnapshot | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void diagnoseVoiceEnvironment().then((res) => {
+      if (active) setEnvDiag(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Resolve linked Khatma plan (only when user opted in)
   const linkedPlan = useMemo(() => {
@@ -212,7 +231,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   const linkedPlanRef = useRef<KhatmaPlanRecord | null>(null);
   const queueRef = useRef<string[]>([]);
   const queueIdxRef = useRef(0);
-  const chunkSegRef = useRef<CachedAyahSegmentation | null>(null);
+  const chunkSegRef = useRef<AyahChunkPlan | null>(null);
   const chunkIdxRef = useRef(0);
   const fullConnectPassRef = useRef(false);
   const retriesRef = useRef(0);
@@ -246,6 +265,11 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   const activeAyah = activeAyahKey ? ayahsByKey.get(activeAyahKey) ?? null : null;
   const activeSurahMeta = activeAyah ? quranRepository.getSurahMeta(activeAyah.surahNumber) : null;
 
+  const activeAyahWords = useMemo(
+    () => (activeAyah ? splitAyahDisplayWords(activeAyah.textUthmani) : []),
+    [activeAyah]
+  );
+
   const activePhraseText = useMemo(() => {
     if (!activeAyah) return '';
     if (activeChunks && !isFullConnectPass && activeChunks[chunkIdx]) {
@@ -255,6 +279,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
   }, [activeAyah, activeChunks, chunkIdx, isFullConnectPass]);
 
   const isCurrentChunked = Boolean(activeChunks && activeChunks.length > 1 && !isFullConnectPass);
+  const isLongAyah = activeAyahWords.length > LONG_AYAH_CALIBRATE_WORD_THRESHOLD;
 
   // Repeat progress for current ayah (e.g. "تكرار ٢ من ٣")
   const activeRepeatMeta = useMemo(() => {
@@ -569,6 +594,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           setKhatmaPortionDone(true);
         }
         setActiveChunks(null);
+        setChunkPlanSource(null);
         chunkSegRef.current = null;
         setIsFullConnectPass(false);
         fullConnectPassRef.current = false;
@@ -601,6 +627,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
       setChunkIdx(0);
       chunkIdxRef.current = 0;
       setActiveChunks(null);
+      setChunkPlanSource(null);
       chunkSegRef.current = null;
       setIsFullConnectPass(false);
       fullConnectPassRef.current = false;
@@ -721,22 +748,39 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     setIsFullConnectPass(fullPass);
     fullConnectPassRef.current = fullPass;
 
-    // Smart long-ayah chunking (ON by default when > 11 words)
-    const shouldChunk = p.chunkLongAyahs && chunkLongAyahText(ayah.textUthmani).length > 1;
+    // Verified Waqf-safe chunking ONLY (manual anchors OR exact 1:1 QDC word segments).
+    // Never uses proportional math or blind waveform slicing!
+    const shouldTryChunk = p.chunkLongAyahs && splitAyahDisplayWords(ayah.textUthmani).length >= 6;
     let seg = chunkSegRef.current;
-    if (shouldChunk && (!seg || seg.ayahKey !== ayah.ayahKey)) {
+    const expectedCacheKey = `${ayah.ayahKey}@${calibratorRevision}`;
+    if (shouldTryChunk && (!seg || seg.ayahKey !== expectedCacheKey)) {
       abortChunkFetch();
       const ctrl = new AbortController();
       chunkAbortRef.current = ctrl;
-      engine.setState('sheikh_reciting', 'جارٍ تجهيز مقاطع الآية الطويلة...');
-      seg = await loadAndSegmentAyahAudio(ayah.ayahKey, ayah.textUthmani, urls, ctrl.signal);
+      engine.setState('sheikh_reciting', 'جارٍ التحقّق من مواضع الوقف الصحيحة...');
+      const plan = await resolveVerifiedAyahChunkPlan(
+        ayah.surahNumber,
+        ayah.ayahNumber,
+        ayah.textUthmani,
+        ctrl.signal
+      );
       if (ctrl.signal.aborted || !sessionActiveRef.current) return;
-      chunkSegRef.current = seg;
-      setActiveChunks(seg ? seg.chunks : null);
-    } else if (!shouldChunk) {
+      if (plan) {
+        seg = {...plan, ayahKey: expectedCacheKey};
+        chunkSegRef.current = seg;
+        setActiveChunks(plan.chunks);
+        setChunkPlanSource(plan.source);
+      } else {
+        seg = null;
+        chunkSegRef.current = null;
+        setActiveChunks(null);
+        setChunkPlanSource(null);
+      }
+    } else if (!shouldTryChunk) {
       seg = null;
       chunkSegRef.current = null;
       setActiveChunks(null);
+      setChunkPlanSource(null);
     }
 
     const activeChunkIdx = opts?.chunkIndex ?? 0;
@@ -753,16 +797,32 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     let playbackOk = false;
 
     if (playingChunk && seg) {
-      const segRes = await engine.playAudioSegment(
-        seg.buffer,
-        playingChunk.startSec,
-        playingChunk.endSec,
+      const segRes = await engine.playAyahSliceUrl(
+        playingChunk.audioUrl,
+        playingChunk.startMs,
+        playingChunk.endMs,
         rate,
         `استمع للمقطع ${formatMushafNumber(activeChunkIdx + 1, true)} من ${formatMushafNumber(seg.chunks.length, true)}`
       );
       if (segRes.token !== engine.getSessionToken() || !sessionActiveRef.current) return;
       playbackOk = segRes.completed;
       playDurationSec = segRes.durationMs > 0 ? segRes.durationMs / 1000 : playingChunk.durationSec;
+
+      // Graceful fallback to full-ayah authentic playback if QDC byte-range slice fails
+      if (!playbackOk && sessionActiveRef.current) {
+        seg = null;
+        chunkSegRef.current = null;
+        setActiveChunks(null);
+        setChunkPlanSource(null);
+        const fullRes = await engine.playSheikhAyah(
+          urls,
+          rate,
+          `استمع إلى سورة ${surahName}، الآية ${formatMushafNumber(ayah.ayahNumber, true)}`
+        );
+        if (fullRes.token !== engine.getSessionToken() || !sessionActiveRef.current) return;
+        playbackOk = fullRes.completed;
+        playDurationSec = fullRes.durationMs > 0 ? fullRes.durationMs / 1000 : 4.5;
+      }
     } else {
       const playRes = await engine.playSheikhAyah(
         urls,
@@ -845,6 +905,7 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
     setChunkIdx(0);
     chunkIdxRef.current = 0;
     setActiveChunks(null);
+    setChunkPlanSource(null);
     chunkSegRef.current = null;
     setIsFullConnectPass(false);
     fullConnectPassRef.current = false;
@@ -1059,6 +1120,50 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           {rangeError}
         </div>
       )}
+
+      {/* Honest Environment Warning Banner (iframe / insecure HTTP / denied mic / unsupported browser) */}
+      {!envNoticeDismissed &&
+        !manualMode &&
+        envDiag &&
+        (!envDiag.speechSupported ||
+          !envDiag.isSecureContext ||
+          envDiag.micPermission === 'denied' ||
+          envDiag.inIframe) && (
+          <div
+            role="status"
+            className="rounded-2xl border border-[#C97B63]/40 bg-[#C97B63]/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-ink"
+          >
+            <p className="text-[#C97B63] leading-relaxed">
+              {!envDiag.speechSupported
+                ? 'المتصفح الحالي لا يدعم التعرّف الصوتي العربي المباشر. يمكنك استخدام الوضع اليدوي بهدوء.'
+                : !envDiag.isSecureContext
+                  ? 'يتطلّب الميكروفون اتصالاً آمناً (HTTPS). انتقل للوضع اليدوي أو افتح الرابط الآمن.'
+                  : envDiag.micPermission === 'denied'
+                    ? 'إذن الميكروفون مرفوض في إعدادات المتصفح. فعّل الإذن أو انتقل للوضع اليدوي.'
+                    : 'التطبيق يعمل داخل إطار مضمّن (iframe) وقد يحجب المتصفح الميكروفون هنا. يمكنك تجربة التسميع أو التحويل للوضع اليدوي.'}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setManualMode(true);
+                  engineRef.current?.stopMicImmediate();
+                }}
+                className="min-h-[44px] px-4 rounded-xl border border-[var(--midad-accent)]/60 bg-sheet text-accent font-medium cursor-pointer"
+              >
+                الوضع اليدوي
+              </button>
+              <button
+                type="button"
+                aria-label="إخفاء التنبيه"
+                onClick={() => setEnvNoticeDismissed(true)}
+                className="w-10 h-10 rounded-xl border border-hairline bg-sheet inline-flex items-center justify-center text-ink-muted cursor-pointer"
+              >
+                <X size={15} strokeWidth={1.5} />
+              </button>
+            </div>
+          </div>
+        )}
 
       {audioLoadError && (
         <div
@@ -1281,12 +1386,94 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           </p>
         )}
 
-        {/* Live word count */}
-        {isListening && !manualMode && liveTotalWords > 0 && (
-          <span className="inline-flex items-center gap-2 rounded-full border border-[var(--midad-accent)]/40 bg-accent-soft/60 px-4 py-1.5 text-xs text-accent tabular-nums">
-            قرأت {formatMushafNumber(liveMatchedWords, useArabicIndic)} من{' '}
-            {formatMushafNumber(liveTotalWords, useArabicIndic)} كلمات
-          </span>
+        {/* Quiet full-ayah Waqf preservation note & optional 1-tap manual calibrator */}
+        {activeAyah && isLongAyah && !isCurrentChunked && !isFullConnectPass && (
+          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-ink-muted">
+            <span>تُتلى هذه الآية كاملة للحفاظ على مواضع الوقف الصحيحة</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (sessionActiveRef.current) {
+                  engineRef.current?.pause();
+                  setSessionActive(false);
+                  sessionActiveRef.current = false;
+                }
+                setCalibratorOpen(true);
+              }}
+              className="inline-flex min-h-[36px] items-center rounded-lg border border-hairline bg-canvas px-2.5 text-accent hover:border-[var(--midad-accent)]/50 cursor-pointer"
+            >
+              تحديد مواضع الوقف يدوياً
+            </button>
+          </div>
+        )}
+
+        {activeAyah && isCurrentChunked && chunkPlanSource === 'manual_anchor' && (
+          <div className="flex items-center justify-center gap-2 text-[11px] text-ink-muted">
+            <span>تقطيع حسب وقفاتك المحفوظة</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (sessionActiveRef.current) {
+                  engineRef.current?.pause();
+                  setSessionActive(false);
+                  sessionActiveRef.current = false;
+                }
+                setCalibratorOpen(true);
+              }}
+              className="text-accent underline underline-offset-4 cursor-pointer"
+            >
+              تعديل
+            </button>
+          </div>
+        )}
+
+        {/* Always-Visible Compact Live Transparency Strip during active voice session */}
+        {!manualMode && (sessionActive || isListening || currentState === 'starting_mic' || engineSnap?.errorMessageAr) && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="max-w-lg mx-auto rounded-xl border border-hairline bg-canvas px-3.5 py-2 text-right text-xs flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-[11px] text-ink-muted flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    engineSnap?.errorMessageAr
+                      ? 'bg-[#C97B63]'
+                      : engineSnap?.combinedTranscript
+                        ? 'bg-[#5DA396]'
+                        : isListening
+                          ? 'bg-[var(--midad-accent)] animate-pulse'
+                          : 'bg-ink-muted/45'
+                  }`}
+                />
+                <span>
+                  {engineSnap?.errorMessageAr
+                    ? `تعذّر الوصول للميكروفون (${engineSnap.errorCode ?? 'خطأ'})`
+                    : engineSnap?.combinedTranscript
+                      ? 'التقط كلاماً'
+                      : engineSnap?.isSpeechActive
+                        ? 'سمع صوتاً'
+                        : isListening
+                          ? 'يستمع الآن — تكلّم بوضوح'
+                          : currentState === 'starting_mic'
+                            ? 'جاري تشغيل الميكروفون...'
+                            : 'الميكروفون متوقف مؤقتاً'}
+                </span>
+              </p>
+              <p className="text-ink truncate">
+                <span className="text-ink-muted">سمعت الآن: </span>
+                <span>{engineSnap?.combinedTranscript || lastHeardText || '—'}</span>
+              </p>
+            </div>
+            {isListening && liveTotalWords > 0 && (
+              <span className="text-[11px] text-accent tabular-nums shrink-0">
+                {formatMushafNumber(liveMatchedWords, useArabicIndic)} /{' '}
+                {formatMushafNumber(liveTotalWords, useArabicIndic)}
+              </span>
+            )}
+          </div>
         )}
 
         {/* Retry 3+ Calm Panel */}
@@ -1681,6 +1868,29 @@ export const EchoHifzView: React.FC<EchoHifzViewProps> = ({
           </div>
         )}
       </AnimatePresence>
+
+      {/* Manual Waqf Calibrator Modal */}
+      {activeAyah && (
+        <WaqfCalibratorModal
+          open={calibratorOpen}
+          ayahKey={activeAyah.ayahKey}
+          surahNameAr={activeSurahMeta?.nameAr ?? ''}
+          ayahNumber={activeAyah.ayahNumber}
+          textUthmani={activeAyah.textUthmani}
+          audioUrls={resolveHusaryMuallimUrls(activeAyah.surahNumber, activeAyah.ayahNumber)}
+          useArabicIndic={useArabicIndic}
+          onClose={() => setCalibratorOpen(false)}
+          onSaved={() => {
+            chunkSegRef.current = null;
+            setActiveChunks(null);
+            setChunkPlanSource(null);
+            setChunkIdx(0);
+            chunkIdxRef.current = 0;
+            setCalibratorRevision((r) => r + 1);
+            onToast?.('تم حفظ مواضع الوقف محلياً لهذه الآية.');
+          }}
+        />
+      )}
     </div>
   );
 };

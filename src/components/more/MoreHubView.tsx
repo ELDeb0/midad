@@ -18,6 +18,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import {useAuth} from '../../features/account';
+import {fetchFeedbackUnreadCount} from '../../features/feedback/services/feedbackService';
 import {
   fetchPendingSadaqahCount,
   isSadaqahAdmin,
@@ -158,29 +159,44 @@ function formatPendingBadgeAr(count: number): string {
   return `${toArabicIndicDigits(count)} طلباً بانتظار المراجعة`;
 }
 
+function formatUnreadFeedbackBadgeAr(count: number): string {
+  if (count <= 0) return 'لا رسائل جديدة';
+  if (count === 1) return 'رسالة جديدة واحدة';
+  if (count === 2) return 'رسالتان جديدتان';
+  if (count <= 10) return `${toArabicIndicDigits(count)} رسائل جديدة`;
+  return `${toArabicIndicDigits(count)} رسالة جديدة`;
+}
+
 /**
  * Clean grouped iOS/editorial settings-style list for "المزيد"
  * (strictly a single-column readable list with 1-line explanations — NEVER an icon grid).
  */
 export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
   const {user, profile, authReady} = useAuth();
-  const [canReviewSadaqah, setCanReviewSadaqah] = useState(false);
+  const [canReviewAdmin, setCanReviewAdmin] = useState(false);
   const [pendingCount, setPendingCount] = useState<number>(0);
+  const [unreadFeedbackCount, setUnreadFeedbackCount] = useState<number>(0);
 
   useEffect(() => {
     if (!authReady || !user) {
-      setCanReviewSadaqah(false);
+      setCanReviewAdmin(false);
       setPendingCount(0);
+      setUnreadFeedbackCount(0);
       return;
     }
 
     let cancelled = false;
     void isSadaqahAdmin(user).then((ok) => {
       if (cancelled) return;
-      setCanReviewSadaqah(ok);
+      setCanReviewAdmin(ok);
       if (ok) {
-        void fetchPendingSadaqahCount().then((cnt) => {
-          if (!cancelled) setPendingCount(cnt);
+        void Promise.all([
+          fetchPendingSadaqahCount(),
+          fetchFeedbackUnreadCount(),
+        ]).then(([sadaqahCnt, feedbackCnt]) => {
+          if (cancelled) return;
+          setPendingCount(sadaqahCnt);
+          setUnreadFeedbackCount(feedbackCnt);
         });
       }
     });
@@ -200,13 +216,32 @@ export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
     route: {view: 'account'},
   };
 
-  const reviewRow: MoreRow = {
-    id: 'sadaqah-review',
-    title: 'مراجعة طلبات الصدقة الجارية',
-    description: 'معاينة البطاقات الجديدة والموافقة عليها أو رفضها بضغطة واحدة.',
-    Icon: ClipboardCheck,
-    route: {view: 'sadaqahReview'},
-  };
+  const adminRows: readonly MoreRow[] = [
+    {
+      id: 'sadaqah-review',
+      title: 'مراجعة طلبات الصدقة الجارية',
+      description: 'معاينة البطاقات الجديدة والموافقة عليها أو رفضها بضغطة واحدة.',
+      Icon: ClipboardCheck,
+      route: {view: 'sadaqahReview'},
+    },
+    {
+      id: 'feedback-inbox',
+      title: 'الشكاوى والاقتراحات الواردة',
+      description: 'قراءة رسائل المستخدمين الموثّقة ومتابعة حالتها وإضافة ملاحظات داخلية.',
+      Icon: MessageSquare,
+      route: {view: 'feedbackInbox'},
+    },
+  ];
+
+  const allGroups = canReviewAdmin
+    ? [
+        ...GROUPS,
+        {
+          heading: 'إدارة مِداد',
+          rows: adminRows,
+        },
+      ]
+    : GROUPS;
 
   return (
     <div className="max-w-2xl mx-auto px-4 sm:px-6 md:px-10 pt-8 md:pt-12 pb-bottom-stack space-y-9">
@@ -219,13 +254,9 @@ export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
         </p>
       </header>
 
-      {GROUPS.map((group) => {
+      {allGroups.map((group) => {
         const rows =
-          group.heading === 'التطبيق'
-            ? [accountRow, ...group.rows]
-            : group.heading === 'القرآن والعبادة' && canReviewSadaqah
-              ? [...group.rows, reviewRow]
-              : group.rows;
+          group.heading === 'التطبيق' ? [accountRow, ...group.rows] : group.rows;
         return (
           <section key={group.heading} aria-label={group.heading} className="space-y-2.5">
             <h2 className="text-xs font-medium text-ink-muted px-1 tracking-wide">
@@ -249,6 +280,11 @@ export const MoreHubView: React.FC<MoreHubViewProps> = ({onNavigate}) => {
                           {id === 'sadaqah-review' && (
                             <span className="inline-flex items-center rounded-md border border-[var(--midad-accent)]/40 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
                               {formatPendingBadgeAr(pendingCount)}
+                            </span>
+                          )}
+                          {id === 'feedback-inbox' && (
+                            <span className="inline-flex items-center rounded-md border border-[var(--midad-accent)]/40 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
+                              {formatUnreadFeedbackBadgeAr(unreadFeedbackCount)}
                             </span>
                           )}
                         </div>

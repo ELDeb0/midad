@@ -423,7 +423,7 @@ describe('VoiceRecitationEngine acoustic isolation & resilience', () => {
     assert.equal(engine.getSnapshot().isMicOpen, false);
   });
 
-  it('sets maxAlternatives = 3 and collects all returned alternatives', () => {
+  it('sets maxAlternatives = 5 and collects all returned alternatives safely', () => {
     const timers = createFakeTimers();
     const recs: Array<ReturnType<typeof createFakeRecognition>> = [];
     let receivedAlts: string[] = [];
@@ -448,7 +448,7 @@ describe('VoiceRecitationEngine acoustic isolation & resilience', () => {
 
     engine.startListeningAfterEchoBuffer({delayMs: 250});
     timers.flushDelay(250);
-    assert.equal(recs[0].maxAlternatives, 3);
+    assert.equal(recs[0].maxAlternatives, 5);
 
     recs[0].onresult?.({
       resultIndex: 0,
@@ -456,15 +456,16 @@ describe('VoiceRecitationEngine acoustic isolation & resilience', () => {
         length: 1,
         0: {
           isFinal: true,
-          length: 3,
-          0: {transcript: 'الرحمن الرحم'},
-          1: {transcript: 'الرحمان الرحيم'},
-          2: {transcript: 'الرحمن الرحيم'},
+          length: 4,
+          0: {transcript: ''},
+          1: {transcript: 'الرحمن الرحم'},
+          2: {transcript: 'الرحمان الرحيم'},
+          3: {transcript: 'الرحمن الرحيم'},
         },
       },
     });
 
-    assert.equal(receivedAlts.length, 3);
+    assert.equal(engine.getSnapshot().finalTranscript, 'الرحمن الرحم');
     assert.ok(receivedAlts.includes('الرحمان الرحيم'));
     assert.ok(receivedAlts.includes('الرحمن الرحيم'));
   });

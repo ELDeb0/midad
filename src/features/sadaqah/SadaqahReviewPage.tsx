@@ -24,9 +24,12 @@ import {
 } from './services/sadaqahService';
 import {SADAQAH_REVIEW_NOTE_MAX} from './utils/sadaqahValidation';
 
+import type {ParsedRoute} from '../../router/midadRouter';
+
 interface SadaqahReviewPageProps {
   onBack: () => void;
   onGoHome: () => void;
+  onNavigate?: (route: ParsedRoute) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -65,6 +68,7 @@ function formatSubmittedDate(ms: number): string {
 export const SadaqahReviewPage: React.FC<SadaqahReviewPageProps> = ({
   onBack,
   onGoHome,
+  onNavigate,
   onToast,
 }) => {
   const {authReady, user} = useAuth();
@@ -238,6 +242,29 @@ export const SadaqahReviewPage: React.FC<SadaqahReviewPageProps> = ({
         subtitle="معاينة البطاقة كما ستظهر للعامة قبل النشر — لا تُنسخ بيانات المُرسِل إلى القائمة العامة مطلقاً."
         onBack={onBack}
       />
+
+      {/* Unified 1-tap Admin Switcher */}
+      {onNavigate && (
+        <nav
+          aria-label="أقسام إدارة مِداد"
+          className="grid grid-cols-2 gap-1.5 rounded-xl border border-hairline bg-sheet p-1.5 sm:inline-flex"
+        >
+          <button
+            type="button"
+            aria-current="page"
+            className="min-h-[48px] px-4 rounded-lg text-xs sm:text-sm font-medium border border-[var(--midad-accent)] bg-accent-soft text-accent cursor-default"
+          >
+            طلبات الصدقة
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate({view: 'feedbackInbox'})}
+            className="min-h-[48px] px-4 rounded-lg text-xs sm:text-sm font-medium border border-transparent text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+          >
+            الشكاوى والاقتراحات
+          </button>
+        </nav>
+      )}
 
       {/* Top segmented status filter + refresh button */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

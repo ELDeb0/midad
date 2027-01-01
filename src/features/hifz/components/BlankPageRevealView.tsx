@@ -24,8 +24,10 @@ import {
 } from '../../../services/arabicMatcher';
 import {
   VoiceRecitationEngine,
+  diagnoseVoiceEnvironment,
   isSpeechRecognitionSupported,
   type VoiceEngineSnapshot,
+  type VoiceEnvDiagnostics,
 } from '../../../services/voiceRecitationEngine';
 import type {AyahRecord} from '../../../types';
 import {formatMushafNumber} from '../../../utils';
@@ -100,6 +102,18 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
 
   const engineRef = useRef<VoiceRecitationEngine | null>(null);
   const [engineSnap, setEngineSnap] = useState<VoiceEngineSnapshot | null>(null);
+  const [envDiag, setEnvDiag] = useState<VoiceEnvDiagnostics | null>(null);
+  const [envNoticeDismissed, setEnvNoticeDismissed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void diagnoseVoiceEnvironment().then((res) => {
+      if (active) setEnvDiag(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const cursorRef = useRef(0);
   const spokenOffsetRef = useRef(0);
@@ -571,29 +585,97 @@ export const BlankPageRevealView: React.FC<BlankPageRevealViewProps> = ({
         </button>
       </div>
 
-      {/* Live Status Line */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
-        <span className="inline-flex items-center gap-2 text-ink-secondary">
-          <span
-            className={`h-2 w-2 rounded-full ${
-              isListening
-                ? 'bg-[var(--midad-accent)] animate-pulse'
-                : isSheikh
-                  ? 'bg-[#5DA396] animate-pulse'
-                  : 'bg-ink-muted/40'
-            }`}
-          />
-          <span>
-            {isListening
-              ? 'الميكروفون يستمع — اضغط أي كلمة مخفية لتخطيها عند الحاجة'
-              : isSheikh
-                ? 'تلاوة الشيخ الحصري جارية...'
-                : manualMode
-                  ? 'الوضع اليدوي — اضغط «كلمة» أو على أي فراغ لإظهاره'
-                  : 'اضغط «ابدأ التسميع بالصوت» لفتح الميكروفون'}
+      {/* Honest Environment Warning Banner (iframe / insecure HTTP / denied mic / unsupported browser) */}
+      {!envNoticeDismissed &&
+        !manualMode &&
+        envDiag &&
+        (!envDiag.speechSupported ||
+          !envDiag.isSecureContext ||
+          envDiag.micPermission === 'denied' ||
+          envDiag.inIframe) && (
+          <div
+            role="status"
+            className="rounded-2xl border border-[#C97B63]/40 bg-[#C97B63]/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-ink"
+          >
+            <p className="text-[#C97B63] leading-relaxed">
+              {!envDiag.speechSupported
+                ? 'المتصفح الحالي لا يدعم التعرّف الصوتي العربي المباشر. يمكنك استخدام الوضع اليدوي بهدوء.'
+                : !envDiag.isSecureContext
+                  ? 'يتطلّب الميكروفون اتصالاً آمناً (HTTPS). انتقل للوضع اليدوي أو افتح الرابط الآمن.'
+                  : envDiag.micPermission === 'denied'
+                    ? 'إذن الميكروفون مرفوض في إعدادات المتصفح. فعّل الإذن أو انتقل للوضع اليدوي.'
+                    : 'التطبيق يعمل داخل إطار مضمّن (iframe) وقد يحجب المتصفح الميكروفون هنا. يمكنك تجربة التسميع أو التحويل للوضع اليدوي.'}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setManualMode(true);
+                  engineRef.current?.stopMicImmediate();
+                }}
+                className="min-h-[44px] px-4 rounded-xl border border-[var(--midad-accent)]/60 bg-sheet text-accent font-medium cursor-pointer"
+              >
+                الوضع اليدوي
+              </button>
+              <button
+                type="button"
+                aria-label="إخفاء التنبيه"
+                onClick={() => setEnvNoticeDismissed(true)}
+                className="w-10 h-10 rounded-xl border border-hairline bg-sheet inline-flex items-center justify-center text-ink-muted cursor-pointer"
+              >
+                <X size={15} strokeWidth={1.5} />
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* Always-Visible Compact Live Transparency Strip */}
+      <div
+        role="status"
+        aria-live="polite"
+        className="rounded-xl border border-hairline bg-sheet px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <span className="inline-flex items-center gap-2 text-[11px] text-ink-secondary">
+            <span
+              className={`h-2 w-2 rounded-full shrink-0 ${
+                engineSnap?.errorMessageAr
+                  ? 'bg-[#C97B63]'
+                  : engineSnap?.combinedTranscript
+                    ? 'bg-[#5DA396]'
+                    : isListening
+                      ? 'bg-[var(--midad-accent)] animate-pulse'
+                      : isSheikh
+                        ? 'bg-[#5DA396] animate-pulse'
+                        : 'bg-ink-muted/40'
+              }`}
+            />
+            <span>
+              {engineSnap?.errorMessageAr
+                ? `تعذّر الوصول للميكروفون (${engineSnap.errorCode ?? 'خطأ'})`
+                : engineSnap?.combinedTranscript
+                  ? 'التقط كلاماً'
+                  : engineSnap?.isSpeechActive
+                    ? 'سمع صوتاً'
+                    : isListening
+                      ? 'يستمع الآن — تكلّم بوضوح'
+                      : engineSnap?.state === 'starting_mic'
+                        ? 'جاري تشغيل الميكروفون...'
+                        : isSheikh
+                          ? 'تلاوة الشيخ الحصري جارية...'
+                          : manualMode
+                            ? 'الوضع اليدوي — اضغط «كلمة» أو على أي فراغ لإظهاره'
+                            : 'اضغط «ابدأ التسميع بالصوت» لفتح الميكروفون'}
+            </span>
           </span>
-        </span>
-        <span className="text-ink-muted tabular-nums">
+          {!manualMode && (
+            <p className="text-xs text-ink truncate">
+              <span className="text-ink-muted">سمعت الآن: </span>
+              <span>{engineSnap?.combinedTranscript || lastHeardText || '—'}</span>
+            </p>
+          )}
+        </div>
+        <span className="text-ink-muted tabular-nums shrink-0">
           {formatMushafNumber(revealedCount, useArabicIndic)} / {formatMushafNumber(totalWords, useArabicIndic)} كلمة
         </span>
       </div>

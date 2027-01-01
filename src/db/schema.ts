@@ -32,8 +32,21 @@ export interface AppMetaRecord {
   updatedAt: number;
 }
 
+export interface WaqfAnchorPoint {
+  endWordIndex: number;
+  endMs: number;
+}
+
+export interface WaqfAnchorRecord {
+  ayahKey: string;
+  audioUrl: string;
+  durationMs: number;
+  anchors: WaqfAnchorPoint[];
+  updatedAt: number;
+}
+
 export const MIDAD_DB_NAME = 'midad_sanctuary_db';
-export const MIDAD_DB_VERSION = 7;
+export const MIDAD_DB_VERSION = 8;
 
 /**
  * Offline-first IndexedDB schema for Midad.
@@ -66,6 +79,7 @@ export class MidadDatabase extends Dexie {
   prayerLog!: Table<PrayerLogRecord, string>;
   offlineManifest!: Table<OfflineManifestRecord, string>;
   ayahTimings!: Table<AyahTimingRecord, string>;
+  waqfAnchors!: Table<WaqfAnchorRecord, string>;
 
   constructor(dbName: string = MIDAD_DB_NAME) {
     super(dbName);
@@ -117,8 +131,12 @@ export class MidadDatabase extends Dexie {
       offlineManifest: 'id, category, status, updatedAt',
     });
 
-    this.version(MIDAD_DB_VERSION).stores({
+    this.version(7).stores({
       ayahTimings: 'id, reciterId, surahNumber, source, updatedAt',
+    });
+
+    this.version(MIDAD_DB_VERSION).stores({
+      waqfAnchors: 'ayahKey, updatedAt',
     });
 
     // Multi-tab upgrade safety: yield cleanly so a newer tab/update never hangs

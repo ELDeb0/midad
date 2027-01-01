@@ -97,6 +97,11 @@ const FeedbackPage = lazy(() =>
     default: m.FeedbackPage,
   }))
 );
+const FeedbackInboxPage = lazy(() =>
+  import('./features/feedback/FeedbackInboxPage').then((m) => ({
+    default: m.FeedbackInboxPage,
+  }))
+);
 const SadaqahPage = lazy(() =>
   import('./features/sadaqah/SadaqahPage').then((m) => ({
     default: m.SadaqahPage,
@@ -508,6 +513,7 @@ function MidadAppShell() {
     activeView === 'forgotPassword' ||
     activeView === 'authAction' ||
     activeView === 'feedback' ||
+    activeView === 'feedbackInbox' ||
     activeView === 'sadaqah' ||
     activeView === 'sadaqahSubmit' ||
     activeView === 'sadaqahReview';
@@ -936,11 +942,22 @@ function MidadAppShell() {
                   />
                 </Suspense>
               )}
+              {activeView === 'feedbackInbox' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <FeedbackInboxPage
+                    onBack={handleBackToMore}
+                    onGoHome={() => navigate({view: 'home'})}
+                    onNavigate={navigate}
+                    onToast={showToast}
+                  />
+                </Suspense>
+              )}
               {activeView === 'sadaqahReview' && (
                 <Suspense fallback={<ParchmentViewSkeleton />}>
                   <SadaqahReviewPage
                     onBack={handleBackToMore}
                     onGoHome={() => navigate({view: 'home'})}
+                    onNavigate={navigate}
                     onToast={showToast}
                   />
                 </Suspense>

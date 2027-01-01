@@ -221,5 +221,10 @@ describe('arabicMatcher normalization & Uthmanic-Imla’ei equivalence', () => {
     assert.equal(wrong.wordDiff[3].status, 'mismatch');
     assert.ok(wrong.missedPhraseAr?.includes('ٱلْعَـٰلَمِينَ'));
   });
+
+  it('strips extended Arabic-A marks, zero-width spaces, and Arabic-Indic digits', () => {
+    assert.equal(normalizeQuranWord('ٱلْحَمْدُ\u200B\u08E4١٢'), 'الحمد');
+    assert.equal(wordsMatch('بِسْمِ\u200B\u08D6', 'بسم'), true);
+  });
 });
 

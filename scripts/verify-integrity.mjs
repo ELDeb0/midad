@@ -54,6 +54,26 @@ async function loadTsModules() {
       HUSARY_MUALLIM_RECITER_ID,
       resolveHusaryMuallimUrls,
     } from './src/features/hifz/utils/voiceHifzPrefs.ts';
+    export {
+      RUQYAH_QURAN_PASSAGES,
+      RUQYAH_PROPHETIC_DUAS,
+      SAKINA_GROUP_SIX,
+      SAKINA_GROUP_REASSURANCE,
+      RUQYAH_ETIQUETTE_ITEMS,
+    } from './src/data/ruqyahData.ts';
+    export { DISPLAY_CURATED_VERSES } from './src/data/displayContentData.ts';
+    export {
+      PRAYER_CALC_METHODS,
+      getRecommendedMethodForCountryCode,
+    } from './src/data/prayerCities.ts';
+    export {
+      BUNDLED_COUNTRY_REGIONS,
+      WORLD_COUNTRIES,
+    } from './src/data/worldCountries.ts';
+    export {
+      isValidCoords,
+      isValidIanaTimezone,
+    } from './src/services/prayerLocationService.ts';
   `;
 
   const stubBrowserDepsPlugin = {
@@ -431,6 +451,139 @@ try {
   console.log(`[PASS] Local static JSON assets verified (${jsonFiles.join(', ')})`);
 } catch (err) {
   fail('Local Static JSON Asset Check', err);
+}
+
+// ---------------------------------------------------------------------------
+// 6. Ruqyah & Verses of Tranquility Integrity Check
+// ---------------------------------------------------------------------------
+try {
+  const {
+    getSurahMeta,
+    getMadaniCoordsForAyah,
+    RUQYAH_QURAN_PASSAGES,
+    RUQYAH_PROPHETIC_DUAS,
+    SAKINA_GROUP_SIX,
+    SAKINA_GROUP_REASSURANCE,
+    RUQYAH_ETIQUETTE_ITEMS,
+  } = mod;
+
+  assert.equal(RUQYAH_QURAN_PASSAGES.length, 6, 'Expected 6 ordered Ruqyah Quran passages');
+  assert.equal(RUQYAH_PROPHETIC_DUAS.length, 7, 'Expected 7 authentic Prophetic Ruqyah duas');
+  assert.equal(SAKINA_GROUP_SIX.length, 6, 'Expected 6 Sakina verses');
+  assert.equal(SAKINA_GROUP_REASSURANCE.length, 7, 'Expected 7 Reassurance verses');
+  assert.ok(RUQYAH_ETIQUETTE_ITEMS.length >= 5, 'Expected Ruqyah etiquette items');
+
+  const allQuranRefs = [
+    ...RUQYAH_QURAN_PASSAGES,
+    ...SAKINA_GROUP_SIX,
+    ...SAKINA_GROUP_REASSURANCE,
+  ];
+  for (const ref of allQuranRefs) {
+    assert.ok(
+      Number.isInteger(ref.surah) && ref.surah >= 1 && ref.surah <= 114,
+      `Ruqyah surah out of range in ${ref.id}: ${ref.surah}`
+    );
+    const meta = getSurahMeta(ref.surah);
+    assert.ok(meta, `Missing Surah meta for ${ref.id} (${ref.surah})`);
+    assert.ok(
+      Number.isInteger(ref.fromAyah) &&
+        Number.isInteger(ref.toAyah) &&
+        ref.fromAyah >= 1 &&
+        ref.fromAyah <= ref.toAyah &&
+        ref.toAyah <= meta.ayahCount,
+      `Invalid ayah bounds in ${ref.id}: ${ref.surah}:${ref.fromAyah}-${ref.toAyah} (max ${meta.ayahCount})`
+    );
+    for (let a = ref.fromAyah; a <= ref.toAyah; a += 1) {
+      assert.ok(
+        getMadaniCoordsForAyah(ref.surah, a),
+        `Missing Madani coords for ${ref.id} at ${ref.surah}:${a}`
+      );
+    }
+  }
+
+  const nasPassage = RUQYAH_QURAN_PASSAGES.find((p) => p.surah === 114);
+  assert.ok(nasPassage && nasPassage.fromAyah === 1 && nasPassage.toAyah === 6, 'Ruqyah Surah 114 must span ayahs 1..6');
+
+  const ruqyahDataSrc = fs.readFileSync(path.join(ROOT, 'src/data/ruqyahData.ts'), 'utf8');
+  assert.ok(
+    !ruqyahDataSrc.includes('قُلْ هُوَ ٱللَّهُ') && !ruqyahDataSrc.includes('قُلْ أَعُوذُ بِرَبِّ ٱلنَّاسِ'),
+    'ruqyahData.ts must never hardcode Quranic verses'
+  );
+
+  console.log('[PASS] Ruqyah & Sakina citations verified (6 Ruqyah Quran passages, 7 Duas, 6 Sakina + 7 Reassurance, Surah 114:1-6 intact)');
+} catch (err) {
+  fail('Ruqyah & Sakina Integrity Check', err);
+}
+
+// ---------------------------------------------------------------------------
+// 7. Ambient Display Curated Verses Integrity Check
+// ---------------------------------------------------------------------------
+try {
+  const {getSurahMeta, getMadaniCoordsForAyah, DISPLAY_CURATED_VERSES} = mod;
+  assert.ok(Array.isArray(DISPLAY_CURATED_VERSES) && DISPLAY_CURATED_VERSES.length >= 10, 'Expected >= 10 Display curated verses');
+
+  for (const ref of DISPLAY_CURATED_VERSES) {
+    assert.ok(
+      Number.isInteger(ref.surah) && ref.surah >= 1 && ref.surah <= 114,
+      `Display surah out of range: ${ref.surah}`
+    );
+    const meta = getSurahMeta(ref.surah);
+    assert.ok(meta, `Missing Surah meta for display ref ${ref.surah}:${ref.ayah}`);
+    assert.ok(
+      Number.isInteger(ref.ayah) && ref.ayah >= 1 && ref.ayah <= meta.ayahCount,
+      `Display ayah out of bounds: ${ref.surah}:${ref.ayah} (max ${meta.ayahCount})`
+    );
+    assert.ok(
+      getMadaniCoordsForAyah(ref.surah, ref.ayah),
+      `Missing Madani coords for display ref ${ref.surah}:${ref.ayah}`
+    );
+  }
+
+  const displayDataSrc = fs.readFileSync(path.join(ROOT, 'src/data/displayContentData.ts'), 'utf8');
+  assert.ok(
+    !displayDataSrc.includes('اللَّهُ لَا إِلَـٰهَ إِلَّا هُوَ') && !displayDataSrc.includes('بِذِكْرِ اللَّهِ تَطْمَئِنُّ'),
+    'displayContentData.ts must never hardcode Quranic verses'
+  );
+
+  console.log(`[PASS] Ambient Display curated verses verified (${DISPLAY_CURATED_VERSES.length} refs valid, zero hardcoded Quranic text)`);
+} catch (err) {
+  fail('Ambient Display Integrity Check', err);
+}
+
+// ---------------------------------------------------------------------------
+// 8. Global Prayer Locations & Countries Integrity Check
+// ---------------------------------------------------------------------------
+try {
+  const {
+    WORLD_COUNTRIES,
+    BUNDLED_COUNTRY_REGIONS,
+    PRAYER_CALC_METHODS,
+    getRecommendedMethodForCountryCode,
+    isValidCoords,
+    isValidIanaTimezone,
+  } = mod;
+
+  assert.ok(WORLD_COUNTRIES.length >= 195, `Expected >= 195 countries, got ${WORLD_COUNTRIES.length}`);
+  const seenCodes = new Set();
+  const emojiRegex = /[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}]/u;
+  for (const c of WORLD_COUNTRIES) {
+    assert.match(c.code, /^[A-Z]{2}$/, `Invalid country code: ${c.code}`);
+    assert.ok(!seenCodes.has(c.code), `Duplicate country code: ${c.code}`);
+    seenCodes.add(c.code);
+    assert.ok(isValidCoords(c.lat, c.lng), `Invalid coordinates for ${c.code}`);
+    assert.ok(isValidIanaTimezone(c.timezone), `Invalid IANA timezone for ${c.code}: ${c.timezone}`);
+    assert.ok(!emojiRegex.test(c.nameAr) && !emojiRegex.test(c.capitalAr), `Emoji disallowed in ${c.code}`);
+  }
+  assert.equal(BUNDLED_COUNTRY_REGIONS.EG.length, 27, 'Egypt must bundle all 27 governorates');
+  assert.equal(BUNDLED_COUNTRY_REGIONS.SA.length, 13, 'Saudi Arabia must bundle all 13 regions');
+  assert.ok(PRAYER_CALC_METHODS.length >= 15, 'Expected >= 15 official prayer calc methods');
+  assert.equal(getRecommendedMethodForCountryCode('EG').id, 5);
+  assert.equal(getRecommendedMethodForCountryCode('SA').id, 4);
+  assert.equal(getRecommendedMethodForCountryCode('JP').id, 3);
+
+  console.log(`[PASS] Global prayer location dataset verified (${WORLD_COUNTRIES.length} countries, EG: 27 governorates, SA: 13 regions, zero emojis)`);
+} catch (err) {
+  fail('Global Prayer Locations Integrity Check', err);
 }
 
 const elapsedMs = Date.now() - startedAt;

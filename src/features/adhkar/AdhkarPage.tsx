@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Search,
   Share2,
+  ShieldCheck,
   Sparkles,
   Sun,
   Sunrise,
@@ -47,6 +48,7 @@ export interface AdhkarPageProps {
   initialCategoryId?: AdhkarCategoryId | null;
   recommendedCategoryId?: AdhkarCategoryId | null;
   onSelectCategory: (categoryId: AdhkarCategoryId | null) => void;
+  onOpenRuqyah?: () => void;
   onOpenSadaqah?: () => void;
   onToast?: (msg: string, action?: AdhkarToastAction) => void;
 }
@@ -149,6 +151,7 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
   initialCategoryId = null,
   recommendedCategoryId = null,
   onSelectCategory,
+  onOpenRuqyah,
   onOpenSadaqah,
   onToast,
 }) => {
@@ -1221,6 +1224,33 @@ export const AdhkarPage: React.FC<AdhkarPageProps> = ({
         </section>
       ) : (
         <div className="space-y-8">
+          {onOpenRuqyah && (
+            <section aria-label="الرقية الشرعية وآيات السكينة">
+              <button
+                type="button"
+                onClick={onOpenRuqyah}
+                className="flex min-h-[60px] w-full items-center justify-between gap-4 rounded-2xl border border-hairline bg-sheet/80 px-4 py-3.5 text-right transition-colors hover:border-[var(--midad-accent)]/50 hover:bg-sheet cursor-pointer"
+              >
+                <div className="flex min-w-0 items-center gap-3.5">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-hairline bg-accent-soft/60 text-accent">
+                    <ShieldCheck className="h-[18px] w-[18px]" strokeWidth={1.45} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-medium text-ink">الرقية الشرعية وآيات السكينة</p>
+                    <p className="mt-0.5 text-[12px] leading-relaxed text-ink-muted">
+                      الرقية المأثورة من القرآن والسنة، وآيات السكينة، وآداب الرقية بهدوء.
+                    </p>
+                  </div>
+                </div>
+                <ChevronLeft
+                  className="h-4 w-4 shrink-0 text-ink-muted"
+                  strokeWidth={1.45}
+                  aria-hidden="true"
+                />
+              </button>
+            </section>
+          )}
+
           <section>
             <h2 className="mb-3 text-[13px] font-medium text-ink-secondary">الأذكار اليومية</h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

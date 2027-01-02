@@ -1,4 +1,5 @@
 import {db} from '../db/schema';
+import {getMethodOptionById} from '../data/prayerCities';
 import type {
   FardPrayerName,
   PrayerCityOption,
@@ -8,11 +9,18 @@ import type {
   PrayerName,
   PrayerSettings,
   PrayerStatus,
+  SavedPrayerLocation,
   SunnahPrayerName,
 } from '../types';
 import {getLocalDateKey} from './adhkarProgressService';
+import {
+  isValidIanaTimezone,
+  migrateLegacyPrayerSettings,
+  normalizeSavedPrayerLocation,
+} from './prayerLocationService';
 
 export const PRAYER_SETTINGS_KEY = 'midad:prayer:settings:v1';
+export const PRAYER_SETTINGS_UPDATED_EVENT = 'midad:prayer-settings-updated';
 
 export const PRAYER_LABELS_AR: Record<PrayerName, string> = {
   fajr: 'الفجر',
@@ -38,7 +46,9 @@ export const SUNNAH_LABELS_AR: Record<SunnahPrayerName, string> = {
 export const DEFAULT_PRAYER_SETTINGS: PrayerSettings = {
   location: null,
   methodId: 5,
+  calculationMethod: 'egypt',
   asrSchool: 0,
+  madhab: 'shafi',
   hijriOffset: 0,
   minuteOffsets: {fajr: 0, sunrise: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0},
   postPrayerWindowMinutes: 45,
@@ -54,24 +64,32 @@ export function loadPrayerSettings(): PrayerSettings {
     const raw = window.localStorage.getItem(PRAYER_SETTINGS_KEY);
     if (!raw) return DEFAULT_PRAYER_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<PrayerSettings>;
-    return {
-      ...DEFAULT_PRAYER_SETTINGS,
-      ...parsed,
-      minuteOffsets: {
-        ...DEFAULT_PRAYER_SETTINGS.minuteOffsets,
-        ...(parsed.minuteOffsets ?? {}),
-      },
-    };
+    return migrateLegacyPrayerSettings(parsed, DEFAULT_PRAYER_SETTINGS);
   } catch {
     return DEFAULT_PRAYER_SETTINGS;
   }
 }
 
 export function savePrayerSettings(settings: PrayerSettings): PrayerSettings {
-  const next: PrayerSettings = {...settings, updatedAt: Date.now()};
+  const methodOpt = getMethodOptionById(settings.methodId);
+  const asrSchool: 0 | 1 = settings.asrSchool === 1 || settings.madhab === 'hanafi' ? 1 : 0;
+  const normalizedLocation = normalizeSavedPrayerLocation(settings.location, asrSchool);
+  const next: PrayerSettings = {
+    ...DEFAULT_PRAYER_SETTINGS,
+    ...settings,
+    location: normalizedLocation,
+    methodId: methodOpt.id,
+    calculationMethod: methodOpt.key,
+    asrSchool,
+    madhab: asrSchool === 1 ? 'hanafi' : 'shafi',
+    updatedAt: Date.now(),
+  };
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(PRAYER_SETTINGS_KEY, JSON.stringify(next));
+      window.dispatchEvent(
+        new CustomEvent<PrayerSettings>(PRAYER_SETTINGS_UPDATED_EVENT, {detail: next})
+      );
     } catch {
       // Ignore storage restrictions
     }
@@ -299,7 +317,7 @@ const GREGORIAN_MONTHS_AR = [
 ];
 
 export async function getOrFetchPrayerMonth(
-  location: PrayerCityOption,
+  location: PrayerCityOption | SavedPrayerLocation,
   year: number,
   month: number,
   methodId: number,
@@ -330,9 +348,12 @@ export async function getOrFetchPrayerMonth(
   }
 
   try {
+    const tzQuery = isValidIanaTimezone(location.timezone)
+      ? `&timezonestring=${encodeURIComponent(location.timezone)}`
+      : '';
     const url = `https://api.aladhan.com/v1/calendar/${year}/${month}?latitude=${encodeURIComponent(
       String(location.lat)
-    )}&longitude=${encodeURIComponent(String(location.lng))}&method=${methodId}&school=${asrSchool}`;
+    )}&longitude=${encodeURIComponent(String(location.lng))}&method=${methodId}&school=${asrSchool}${tzQuery}`;
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = (await res.json()) as {data?: AlAdhanCalendarDay[]};

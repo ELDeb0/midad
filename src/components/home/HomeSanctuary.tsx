@@ -35,6 +35,7 @@ import {MidadLogo} from '../brand/MidadBrand';
 import {HairlineRule, SilkBookmarkRibbon} from '../icons/MidadGeometry';
 import {
   PRAYER_LABELS_AR,
+  PRAYER_SETTINGS_UPDATED_EVENT,
   adjustHijriDay,
   applyMinuteOffsets,
   computeActivePrayerWindow,
@@ -46,6 +47,7 @@ import {
   loadPrayerSettings,
   markPostPrayerTasbihDone,
 } from '../../services/prayerService';
+import {resolveLocationInTimezoneNow} from '../../services/prayerLocationService';
 import {
   computeCategoryCompletionRatio,
   getAdhkarProgress,
@@ -133,24 +135,31 @@ export const HomeSanctuary: React.FC<HomeSanctuaryProps> = ({
   const [wirdSheetOpen, setWirdSheetOpen] = useState(false);
   const [wirdDraftKind, setWirdDraftKind] = useState<DailyWirdKind>('pages');
   const [wirdDraftVal, setWirdDraftVal] = useState<number>(2);
-  const [nowMinutes, setNowMinutes] = useState<number>(() => {
-    const d = new Date();
-    return d.getHours() * 60 + d.getMinutes();
-  });
+  const [nowDate, setNowDate] = useState<Date>(() => new Date());
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      const d = new Date();
-      setNowMinutes(d.getHours() * 60 + d.getMinutes());
+      setNowDate(new Date());
     }, 30_000);
     return () => window.clearInterval(timer);
   }, []);
 
+  const nowMinutes = useMemo(() => {
+    if (!prayerSettings.location?.timezone) {
+      return nowDate.getHours() * 60 + nowDate.getMinutes();
+    }
+    return resolveLocationInTimezoneNow(prayerSettings.location.timezone, nowDate).nowMinutes;
+  }, [nowDate, prayerSettings.location?.timezone]);
+
   const hydrateWorship = useCallback(async () => {
     const settings = loadPrayerSettings();
     setPrayerSettings(settings);
+    const tzSnap = settings.location
+      ? resolveLocationInTimezoneNow(settings.location.timezone, new Date())
+      : null;
+    const prayerDateKey = tzSnap?.dateKey ?? getLocalDateKey();
     const [pLog, amProg, pmProg, ppProg, wird] = await Promise.all([
-      getPrayerLog(),
+      getPrayerLog(prayerDateKey),
       getAdhkarProgress('morning'),
       getAdhkarProgress('evening'),
       getAdhkarProgress('post-prayer'),
@@ -162,17 +171,15 @@ export const HomeSanctuary: React.FC<HomeSanctuaryProps> = ({
     setWirdDraftKind(wird.kind);
     setWirdDraftVal(wird.targetValue);
 
-    if (settings.location) {
-      const now = new Date();
+    if (settings.location && tzSnap) {
       const {record} = await getOrFetchPrayerMonth(
         settings.location,
-        now.getFullYear(),
-        now.getMonth() + 1,
+        tzSnap.year,
+        tzSnap.month,
         settings.methodId,
         settings.asrSchool
       );
-      const todayKey = getLocalDateKey(now);
-      const found = record?.days.find((d) => d.dateKey === todayKey) ?? null;
+      const found = record?.days.find((d) => d.dateKey === tzSnap.dateKey) ?? null;
       setTodaySchedule(found);
     } else {
       setTodaySchedule(null);
@@ -181,6 +188,15 @@ export const HomeSanctuary: React.FC<HomeSanctuaryProps> = ({
 
   useEffect(() => {
     void hydrateWorship();
+    const onPrayerChange = () => {
+      void hydrateWorship();
+    };
+    window.addEventListener(PRAYER_SETTINGS_UPDATED_EVENT, onPrayerChange);
+    window.addEventListener('storage', onPrayerChange);
+    return () => {
+      window.removeEventListener(PRAYER_SETTINGS_UPDATED_EVENT, onPrayerChange);
+      window.removeEventListener('storage', onPrayerChange);
+    };
   }, [hydrateWorship]);
 
   const adjustedTimings = useMemo(() => {

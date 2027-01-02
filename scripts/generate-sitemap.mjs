@@ -23,6 +23,8 @@ const coreRoutes = [
   {path: '/reciters', priority: '0.9', changefreq: 'weekly'},
   {path: '/khatma', priority: '0.8', changefreq: 'monthly'},
   {path: '/hifz', priority: '0.8', changefreq: 'monthly'},
+  {path: '/ruqyah', priority: '0.8', changefreq: 'monthly'},
+  {path: '/display', priority: '0.8', changefreq: 'monthly'},
   {path: '/share', priority: '0.8', changefreq: 'monthly'},
   {path: '/notes', priority: '0.6', changefreq: 'monthly'},
   {path: '/settings', priority: '0.5', changefreq: 'monthly'},

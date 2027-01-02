@@ -41,8 +41,8 @@ export interface AdhkarCategory {
 
 export interface AdhkarProgressRecord {
   id: string; // "{dateKey}:{categoryId}"
-  dateKey: string; // "YYYY-MM-DD"
-  categoryId: AdhkarCategoryId;
+  dateKey: string; // "YYYY-MM-DD" or "ruqyah:session"
+  categoryId: AdhkarCategoryId | 'ruqyah';
   /** Maps dhikrId -> completed count */
   counts: Record<string, number>;
   completed: boolean;
@@ -68,6 +68,8 @@ export type FardPrayerName = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 export type SunnahPrayerName = 'fajr_sunnah' | 'duha' | 'dhuhr_sunnah' | 'maghrib_sunnah' | 'isha_sunnah' | 'witr';
 export type PrayerStatus = 'on_time' | 'done' | 'missed';
 
+export type PrayerLocationSource = 'manual' | 'search' | 'gps';
+
 export interface PrayerCityOption {
   id: string;
   countryAr: string;
@@ -78,12 +80,41 @@ export interface PrayerCityOption {
   lng: number;
   timezone: string;
   defaultMethodId: number;
+  countryCode?: string;
+  countryNameAr?: string;
+  regionNameAr?: string;
+  cityNameAr?: string;
+  calculationMethod?: string;
+  madhab?: 'shafi' | 'hanafi';
+  source?: PrayerLocationSource;
+  updatedAt?: number;
+}
+
+export interface SavedPrayerLocation extends PrayerCityOption {
+  countryCode: string;
+  countryNameAr: string;
+  regionNameAr: string;
+  cityNameAr: string;
+  calculationMethod: string;
+  madhab?: 'shafi' | 'hanafi';
+  source: PrayerLocationSource;
+  updatedAt: number;
+}
+
+export interface PrayerLocationCacheRecord {
+  id: string; // `${countryCode || 'GLOBAL'}:${normalizedQuery}`
+  countryCode: string;
+  query: string;
+  items: SavedPrayerLocation[];
+  updatedAt: number;
 }
 
 export interface PrayerSettings {
-  location: PrayerCityOption | null;
+  location: SavedPrayerLocation | null;
   methodId: number; // AlAdhan calculation method (e.g. 5=Egypt, 4=Umm Al-Qura, 3=MWL)
+  calculationMethod?: string;
   asrSchool: 0 | 1; // 0=Shafi/Maliki/Hanbali, 1=Hanafi
+  madhab?: 'shafi' | 'hanafi';
   hijriOffset: number; // -2..+2
   minuteOffsets: Record<PrayerName, number>;
   postPrayerWindowMinutes: 45 | 90 | 0; // 0 = until next fard prayer

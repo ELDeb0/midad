@@ -15,6 +15,7 @@ import type {
   OfflineManifestRecord,
   PersistedAudioResumeEntry,
   PersistedSettingEntry,
+  PrayerLocationCacheRecord,
   PrayerLogRecord,
   PrayerMonthCacheRecord,
   QuranEdition,
@@ -46,7 +47,7 @@ export interface WaqfAnchorRecord {
 }
 
 export const MIDAD_DB_NAME = 'midad_sanctuary_db';
-export const MIDAD_DB_VERSION = 8;
+export const MIDAD_DB_VERSION = 9;
 
 /**
  * Offline-first IndexedDB schema for Midad.
@@ -76,6 +77,7 @@ export class MidadDatabase extends Dexie {
   adhkarProgress!: Table<AdhkarProgressRecord, string>;
   dailyWird!: Table<DailyWirdRecord, string>;
   prayerCache!: Table<PrayerMonthCacheRecord, string>;
+  prayerLocationCache!: Table<PrayerLocationCacheRecord, string>;
   prayerLog!: Table<PrayerLogRecord, string>;
   offlineManifest!: Table<OfflineManifestRecord, string>;
   ayahTimings!: Table<AyahTimingRecord, string>;
@@ -135,8 +137,12 @@ export class MidadDatabase extends Dexie {
       ayahTimings: 'id, reciterId, surahNumber, source, updatedAt',
     });
 
-    this.version(MIDAD_DB_VERSION).stores({
+    this.version(8).stores({
       waqfAnchors: 'ayahKey, updatedAt',
+    });
+
+    this.version(MIDAD_DB_VERSION).stores({
+      prayerLocationCache: 'id, countryCode, updatedAt',
     });
 
     // Multi-tab upgrade safety: yield cleanly so a newer tab/update never hangs

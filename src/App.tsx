@@ -2,7 +2,12 @@ import {Suspense, lazy, useCallback, useEffect, useRef, useState} from 'react';
 import {MotionConfig} from 'framer-motion';
 import {ensureSeedDatabase} from './db/seed';
 import {audioEngine, audioRepository, quranRepository, reciterCatalog} from './services';
-import {getOrFetchPrayerMonth, loadPrayerSettings} from './services/prayerService';
+import {
+  PRAYER_SETTINGS_UPDATED_EVENT,
+  getOrFetchPrayerMonth,
+  loadPrayerSettings,
+} from './services/prayerService';
+import {resolveLocationInTimezoneNow} from './services/prayerLocationService';
 import {
   loadPrayerNotificationSettings,
   reconcileDuePrayerNotifications,
@@ -80,6 +85,16 @@ const AuthActionPage = lazy(() =>
 const AdhkarPage = lazy(() =>
   import('./features/adhkar/AdhkarPage').then((m) => ({
     default: m.AdhkarPage,
+  }))
+);
+const RuqyahPage = lazy(() =>
+  import('./features/ruqyah/RuqyahPage').then((m) => ({
+    default: m.RuqyahPage,
+  }))
+);
+const DisplayPage = lazy(() =>
+  import('./features/display/DisplayPage').then((m) => ({
+    default: m.DisplayPage,
   }))
 );
 const PrayerPage = lazy(() =>
@@ -232,6 +247,8 @@ function MidadAppShell() {
   const desktopHeaderRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const isFocusActive = activeView === 'reader' && focusMode;
+  const isDisplayView = activeView === 'display';
+  const hideChrome = isFocusActive || isDisplayView;
 
   const showToast = useCallback(
     (msg: string, action?: {label: string; onAction: () => void}) => {
@@ -267,7 +284,7 @@ function MidadAppShell() {
   useEffect(() => {
     const syncDesktopHeaderHeight = () => {
       if (window.innerWidth < 768) return;
-      if (isFocusActive || !desktopHeaderRef.current) {
+      if (isFocusActive || isDisplayView || !desktopHeaderRef.current) {
         document.documentElement.style.setProperty('--header-h', '0px');
         return;
       }
@@ -287,7 +304,7 @@ function MidadAppShell() {
     }
     window.addEventListener('resize', syncDesktopHeaderHeight);
     return () => window.removeEventListener('resize', syncDesktopHeaderHeight);
-  }, [isFocusActive]);
+  }, [isFocusActive, isDisplayView]);
 
   // Opt-in prayer notification reconciler (NEVER requests permission on load!)
   useEffect(() => {
@@ -298,11 +315,11 @@ function MidadAppShell() {
       if (!notifPrefs.enabled) return;
       const prayerSettings = loadPrayerSettings();
       if (!prayerSettings.location) return;
-      const now = new Date();
+      const tzSnap = resolveLocationInTimezoneNow(prayerSettings.location.timezone, new Date());
       const {record} = await getOrFetchPrayerMonth(
         prayerSettings.location,
-        now.getFullYear(),
-        now.getMonth() + 1,
+        tzSnap.year,
+        tzSnap.month,
         prayerSettings.methodId,
         prayerSettings.asrSchool,
         false
@@ -316,12 +333,17 @@ function MidadAppShell() {
     const onVis = () => {
       if (document.visibilityState === 'visible') void checkDue();
     };
+    const onPrayerSettingsChange = () => {
+      void checkDue();
+    };
     window.addEventListener('focus', onVis);
+    window.addEventListener(PRAYER_SETTINGS_UPDATED_EVENT, onPrayerSettingsChange);
     document.addEventListener('visibilitychange', onVis);
     return () => {
       active = false;
       window.clearInterval(timer);
       window.removeEventListener('focus', onVis);
+      window.removeEventListener(PRAYER_SETTINGS_UPDATED_EVENT, onPrayerSettingsChange);
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [showToast]);
@@ -503,6 +525,7 @@ function MidadAppShell() {
   const currentTitle = getViewTitleAr(activeView, settingsSection);
   const isSubPage =
     activeView === 'index' ||
+    activeView === 'ruqyah' ||
     activeView === 'khatma' ||
     activeView === 'hifz' ||
     activeView === 'reciters' ||
@@ -520,8 +543,10 @@ function MidadAppShell() {
     activeView === 'sadaqahReview';
 
   const isMobileStudySheetBlocking = activeView === 'reader' && inspectorOpen && isBelowLg;
-  const hideBottomDockForModal = isFocusActive || audioSanctuaryOpen || isMobileStudySheetBlocking;
-  const hideMobileNav = isFocusActive || audioSanctuaryOpen || isMobileStudySheetBlocking;
+  const hideBottomDockForModal =
+    hideChrome || audioSanctuaryOpen || isMobileStudySheetBlocking;
+  const hideMobileNav =
+    hideChrome || audioSanctuaryOpen || isMobileStudySheetBlocking;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -534,7 +559,7 @@ function MidadAppShell() {
           activeView={activeView}
           expanded={railExpanded}
           isPlaying={audio.isPlaying}
-          hiddenForFocus={isFocusActive}
+          hiddenForFocus={hideChrome}
           onSelectDestination={handleSelectTopDest}
           onToggleExpand={toggleRailExpanded}
           onPlayContext={handlePlayContext}
@@ -546,13 +571,13 @@ function MidadAppShell() {
           onPlayContext={handlePlayContext}
           onOpenAccount={(tab) => navigate({view: 'account', authTab: tab})}
           isPlaying={audio.isPlaying}
-          hiddenForFocus={isFocusActive}
+          hiddenForFocus={hideChrome}
         />
 
         {/* Main workspace */}
         <div className="flex-1 min-w-0 flex flex-col">
-          {/* Quiet desktop top header bar (breadcrumb + account CTA, hidden in Focus Mode) */}
-          {!isFocusActive && (
+          {/* Quiet desktop top header bar (breadcrumb + account CTA, hidden in Focus & Display Mode) */}
+          {!hideChrome && (
             <div
               ref={desktopHeaderRef}
               className="hidden md:flex items-center justify-between gap-4 px-8 lg:px-10 h-11 border-b border-hairline text-xs text-ink-muted shrink-0"
@@ -587,14 +612,14 @@ function MidadAppShell() {
             </div>
           )}
 
-          {!isFocusActive && (
+          {!hideChrome && (
             <HydrationProgressPill
               status={hydrationStatus}
               onDismiss={() => setHydrationStatus('idle')}
             />
           )}
 
-          {!isOnline && !isFocusActive && (
+          {!isOnline && !hideChrome && (
             <div
               role="status"
               aria-live="polite"
@@ -821,7 +846,34 @@ function MidadAppShell() {
                     onSelectCategory={(categoryId) =>
                       navigate(categoryId ? {view: 'adhkar', adhkarCategoryId: categoryId} : {view: 'adhkar'})
                     }
+                    onOpenRuqyah={() => navigate({view: 'ruqyah'})}
                     onOpenSadaqah={() => navigate({view: 'sadaqah'})}
+                    onToast={showToast}
+                  />
+                </Suspense>
+              )}
+
+              {activeView === 'ruqyah' && (
+                <Suspense fallback={<ParchmentViewSkeleton />}>
+                  <RuqyahPage
+                    onBack={handleBackToMore}
+                    onOpenReaderAyah={(surah, ayah) => {
+                      const page = quranRepository.getPageForAyah(surah, ayah) ?? 1;
+                      goToPage(page, `${surah}:${ayah}`, false);
+                    }}
+                    onOpenShareStudio={(surah, ayah) =>
+                      navigate({view: 'share', surah, ayah})
+                    }
+                    onToast={showToast}
+                  />
+                </Suspense>
+              )}
+
+              {activeView === 'display' && (
+                <Suspense fallback={null}>
+                  <DisplayPage
+                    onOpenPrayer={() => navigate({view: 'prayer'})}
+                    onExitDisplay={() => navigate({view: 'home'})}
                     onToast={showToast}
                   />
                 </Suspense>
@@ -1055,11 +1107,11 @@ function MidadAppShell() {
           </Suspense>
         )}
 
-        <ServiceWorkerUpdateBanner />
+        {!isDisplayView && <ServiceWorkerUpdateBanner />}
 
         <BottomChromeStack
           desktopRailOffsetClass={
-            !isFocusActive ? (railExpanded ? 'md:ps-56' : 'md:ps-[88px]') : ''
+            !hideChrome ? (railExpanded ? 'md:ps-56' : 'md:ps-[88px]') : ''
           }
           progressPct={activeView === 'reader' ? readerProgressPct : null}
           returnToPlaybackNode={

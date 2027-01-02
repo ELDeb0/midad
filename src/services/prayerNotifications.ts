@@ -6,7 +6,7 @@ import {
   loadPrayerSettings,
   parseHHMMToMinutes,
 } from './prayerService';
-import {getLocalDateKey} from './adhkarProgressService';
+import {resolveLocationInTimezoneNow} from './prayerLocationService';
 import {
   getNotificationPermission,
   showSystemNotification,
@@ -166,10 +166,13 @@ export function findDuePrayerNotifications(
   minuteOffsets: Record<string, number>,
   prefs: PrayerNotificationSettings,
   nowDate: Date = new Date(),
-  alreadySent: Record<string, number> = {}
+  alreadySent: Record<string, number> = {},
+  timezone?: string | null
 ): DuePrayerEvent[] {
   if (!prefs.enabled) return [];
-  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const nowMinutes = timezone
+    ? resolveLocationInTimezoneNow(timezone, nowDate).nowMinutes
+    : nowDate.getHours() * 60 + nowDate.getMinutes();
 
   if (
     prefs.quietHoursEnabled &&
@@ -239,25 +242,28 @@ export async function reconcileDuePrayerNotifications(
   const prefs = loadPrayerNotificationSettings();
   if (!prefs.enabled || monthDays.length === 0) return 0;
 
-  const todayKey = getLocalDateKey();
+  const prayerSettings = loadPrayerSettings();
+  const tz = prayerSettings.location?.timezone;
+  const tzNow = resolveLocationInTimezoneNow(tz, new Date());
+  const todayKey = tzNow.dateKey;
   const todaySchedule = monthDays.find((d) => d.dateKey === todayKey);
   if (!todaySchedule) return 0;
 
-  const prayerSettings = loadPrayerSettings();
   const sent = readSentTags();
   const due = findDuePrayerNotifications(
     todaySchedule,
     prayerSettings.minuteOffsets,
     prefs,
     new Date(),
-    sent
+    sent,
+    tz
   );
   if (due.length === 0) return 0;
 
   let fired = 0;
   const perm = getNotificationPermission();
   const isSilent = prefs.notificationSoundPreset === 'silent';
-  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+  const nowMinutes = tzNow.nowMinutes;
   const quietNow =
     prefs.quietHoursEnabled &&
     isWithinQuietHours(nowMinutes, prefs.quietHoursStart, prefs.quietHoursEnd);

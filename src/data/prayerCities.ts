@@ -1,99 +1,185 @@
-import type {PrayerCityOption} from '../types';
+import type {SavedPrayerLocation} from '../types';
 
 export interface PrayerMethodOption {
   id: number;
+  key: string;
   labelAr: string;
 }
 
-/** AlAdhan calculation methods used across Arab & global regions */
+/** AlAdhan official calculation methods used across Arab & global regions */
 export const PRAYER_CALC_METHODS: readonly PrayerMethodOption[] = [
-  {id: 5, labelAr: 'الهيئة المصرية العامة للمساحة'},
-  {id: 4, labelAr: 'أم القرى — مكة المكرمة'},
-  {id: 3, labelAr: 'رابطة العالم الإسلامي'},
-  {id: 2, labelAr: 'الجمعية الإسلامية لأمريكا الشمالية (ISNA)'},
-  {id: 1, labelAr: 'جامعة العلوم الإسلامية بكراتشي'},
-  {id: 13, labelAr: 'رئاسة الشؤون الدينية التركية'},
-  {id: 16, labelAr: 'دائرة الشؤون الإسلامية بدبي'},
-  {id: 10, labelAr: 'قطر'},
-  {id: 9, labelAr: 'الكويت'},
+  {id: 5, key: 'egypt', labelAr: 'الهيئة المصرية العامة للمساحة'},
+  {id: 4, key: 'makkah', labelAr: 'أم القرى — مكة المكرمة'},
+  {id: 3, key: 'mwl', labelAr: 'رابطة العالم الإسلامي'},
+  {id: 16, key: 'dubai', labelAr: 'دائرة الشؤون الإسلامية بدبي (الإمارات)'},
+  {id: 9, key: 'kuwait', labelAr: 'الكويت'},
+  {id: 10, key: 'qatar', labelAr: 'قطر'},
+  {id: 23, key: 'jordan', labelAr: 'وزارة الأوقاف والشؤون والمقدسات الإسلامية (الأردن)'},
+  {id: 21, key: 'morocco', labelAr: 'وزارة الأوقاف والشؤون الإسلامية (المغرب)'},
+  {id: 19, key: 'algeria', labelAr: 'وزارة الشؤون الدينية والأوقاف (الجزائر)'},
+  {id: 18, key: 'tunisia', labelAr: 'الجمهورية التونسية'},
+  {id: 13, key: 'turkey', labelAr: 'رئاسة الشؤون الدينية التركية (ديانت)'},
+  {id: 12, key: 'france', labelAr: 'اتحاد المنظمات الإسلامية في فرنسا'},
+  {id: 14, key: 'russia', labelAr: 'الإدارة الدينية لمسلمي روسيا'},
+  {id: 2, key: 'isna', labelAr: 'الجمعية الإسلامية لأمريكا الشمالية (ISNA)'},
+  {id: 1, key: 'karachi', labelAr: 'جامعة العلوم الإسلامية بكراتشي'},
+  {id: 11, key: 'singapore', labelAr: 'المجلس الإسلامي السنغافوري (MUIS)'},
+  {id: 17, key: 'jakim', labelAr: 'إدارة التنمية الإسلامية الماليزية (JAKIM)'},
+  {id: 20, key: 'kemenag', labelAr: 'وزارة الشؤون الدينية الإندونيسية (Kemenag)'},
 ];
 
-export const CURATED_PRAYER_CITIES: readonly PrayerCityOption[] = [
-  // مصر
-  {id: 'eg-cairo', countryAr: 'مصر', countryEn: 'Egypt', cityAr: 'القاهرة', cityEn: 'Cairo', lat: 30.0444, lng: 31.2357, timezone: 'Africa/Cairo', defaultMethodId: 5},
-  {id: 'eg-alex', countryAr: 'مصر', countryEn: 'Egypt', cityAr: 'الإسكندرية', cityEn: 'Alexandria', lat: 31.2001, lng: 29.9187, timezone: 'Africa/Cairo', defaultMethodId: 5},
-  {id: 'eg-giza', countryAr: 'مصر', countryEn: 'Egypt', cityAr: 'الجيزة', cityEn: 'Giza', lat: 30.0131, lng: 31.2089, timezone: 'Africa/Cairo', defaultMethodId: 5},
-  {id: 'eg-mansoura', countryAr: 'مصر', countryEn: 'Egypt', cityAr: 'المنصورة', cityEn: 'Mansoura', lat: 31.0409, lng: 31.3785, timezone: 'Africa/Cairo', defaultMethodId: 5},
-  {id: 'eg-tanta', countryAr: 'مصر', countryEn: 'Egypt', cityAr: 'طنطا', cityEn: 'Tanta', lat: 30.7865, lng: 31.0004, timezone: 'Africa/Cairo', defaultMethodId: 5},
-  {id: 'eg-asyut', countryAr: 'مصر', countryEn: 'Egypt', cityAr: 'أسيوط', cityEn: 'Asyut', lat: 27.1809, lng: 31.1837, timezone: 'Africa/Cairo', defaultMethodId: 5},
-  {id: 'eg-luxor', countryAr: 'مصر', countryEn: 'Egypt', cityAr: 'الأقصر', cityEn: 'Luxor', lat: 25.6872, lng: 32.6396, timezone: 'Africa/Cairo', defaultMethodId: 5},
-  // السعودية
-  {id: 'sa-makkah', countryAr: 'السعودية', countryEn: 'Saudi Arabia', cityAr: 'مكة المكرمة', cityEn: 'Makkah', lat: 21.3891, lng: 39.8579, timezone: 'Asia/Riyadh', defaultMethodId: 4},
-  {id: 'sa-madinah', countryAr: 'السعودية', countryEn: 'Saudi Arabia', cityAr: 'المدينة المنورة', cityEn: 'Madinah', lat: 24.5247, lng: 39.5692, timezone: 'Asia/Riyadh', defaultMethodId: 4},
-  {id: 'sa-riyadh', countryAr: 'السعودية', countryEn: 'Saudi Arabia', cityAr: 'الرياض', cityEn: 'Riyadh', lat: 24.7136, lng: 46.6753, timezone: 'Asia/Riyadh', defaultMethodId: 4},
-  {id: 'sa-jeddah', countryAr: 'السعودية', countryEn: 'Saudi Arabia', cityAr: 'جدة', cityEn: 'Jeddah', lat: 21.4858, lng: 39.1925, timezone: 'Asia/Riyadh', defaultMethodId: 4},
-  {id: 'sa-dammam', countryAr: 'السعودية', countryEn: 'Saudi Arabia', cityAr: 'الدمام', cityEn: 'Dammam', lat: 26.4207, lng: 50.0888, timezone: 'Asia/Riyadh', defaultMethodId: 4},
-  // الخليج والشام والعراق
-  {id: 'ae-dubai', countryAr: 'الإمارات', countryEn: 'UAE', cityAr: 'دبي', cityEn: 'Dubai', lat: 25.2048, lng: 55.2708, timezone: 'Asia/Dubai', defaultMethodId: 16},
-  {id: 'ae-abudhabi', countryAr: 'الإمارات', countryEn: 'UAE', cityAr: 'أبوظبي', cityEn: 'Abu Dhabi', lat: 24.4539, lng: 54.3773, timezone: 'Asia/Dubai', defaultMethodId: 16},
-  {id: 'kw-kuwait', countryAr: 'الكويت', countryEn: 'Kuwait', cityAr: 'الكويت', cityEn: 'Kuwait City', lat: 29.3759, lng: 47.9774, timezone: 'Asia/Kuwait', defaultMethodId: 9},
-  {id: 'qa-doha', countryAr: 'قطر', countryEn: 'Qatar', cityAr: 'الدوحة', cityEn: 'Doha', lat: 25.2854, lng: 51.531, timezone: 'Asia/Qatar', defaultMethodId: 10},
-  {id: 'jo-amman', countryAr: 'الأردن', countryEn: 'Jordan', cityAr: 'عمّان', cityEn: 'Amman', lat: 31.9454, lng: 35.9284, timezone: 'Asia/Amman', defaultMethodId: 3},
-  {id: 'ps-jerusalem', countryAr: 'فلسطين', countryEn: 'Palestine', cityAr: 'القدس', cityEn: 'Jerusalem', lat: 31.7683, lng: 35.2137, timezone: 'Asia/Jerusalem', defaultMethodId: 3},
-  {id: 'ps-gaza', countryAr: 'فلسطين', countryEn: 'Palestine', cityAr: 'غزة', cityEn: 'Gaza', lat: 31.5017, lng: 34.4668, timezone: 'Asia/Gaza', defaultMethodId: 3},
-  {id: 'iq-baghdad', countryAr: 'العراق', countryEn: 'Iraq', cityAr: 'بغداد', cityEn: 'Baghdad', lat: 33.3152, lng: 44.3661, timezone: 'Asia/Baghdad', defaultMethodId: 3},
-  {id: 'sy-damascus', countryAr: 'سوريا', countryEn: 'Syria', cityAr: 'دمشق', cityEn: 'Damascus', lat: 33.5138, lng: 36.2765, timezone: 'Asia/Damascus', defaultMethodId: 3},
-  {id: 'lb-beirut', countryAr: 'لبنان', countryEn: 'Lebanon', cityAr: 'بيروت', cityEn: 'Beirut', lat: 33.8938, lng: 35.5018, timezone: 'Asia/Beirut', defaultMethodId: 3},
-  {id: 'om-muscat', countryAr: 'عُمان', countryEn: 'Oman', cityAr: 'مسقط', cityEn: 'Muscat', lat: 23.588, lng: 58.3829, timezone: 'Asia/Muscat', defaultMethodId: 4},
-  {id: 'bh-manama', countryAr: 'البحرين', countryEn: 'Bahrain', cityAr: 'المنامة', cityEn: 'Manama', lat: 26.2285, lng: 50.586, timezone: 'Asia/Bahrain', defaultMethodId: 4},
-  // المغرب العربي والسودان
-  {id: 'ma-rabat', countryAr: 'المغرب', countryEn: 'Morocco', cityAr: 'الرباط', cityEn: 'Rabat', lat: 34.0209, lng: -6.8416, timezone: 'Africa/Casablanca', defaultMethodId: 3},
-  {id: 'ma-casablanca', countryAr: 'المغرب', countryEn: 'Morocco', cityAr: 'الدار البيضاء', cityEn: 'Casablanca', lat: 33.5731, lng: -7.5898, timezone: 'Africa/Casablanca', defaultMethodId: 3},
-  {id: 'dz-algiers', countryAr: 'الجزائر', countryEn: 'Algeria', cityAr: 'الجزائر', cityEn: 'Algiers', lat: 36.7538, lng: 3.0588, timezone: 'Africa/Algiers', defaultMethodId: 3},
-  {id: 'tn-tunis', countryAr: 'تونس', countryEn: 'Tunisia', cityAr: 'تونس', cityEn: 'Tunis', lat: 36.8065, lng: 10.1815, timezone: 'Africa/Tunis', defaultMethodId: 3},
-  {id: 'ly-tripoli', countryAr: 'ليبيا', countryEn: 'Libya', cityAr: 'طرابلس', cityEn: 'Tripoli', lat: 32.8872, lng: 13.1913, timezone: 'Africa/Tripoli', defaultMethodId: 5},
-  {id: 'sd-khartoum', countryAr: 'السودان', countryEn: 'Sudan', cityAr: 'الخرطوم', cityEn: 'Khartoum', lat: 15.5007, lng: 32.5599, timezone: 'Africa/Khartoum', defaultMethodId: 5},
-  {id: 'ye-sanaa', countryAr: 'اليمن', countryEn: 'Yemen', cityAr: 'صنعاء', cityEn: 'Sanaa', lat: 15.3694, lng: 44.191, timezone: 'Asia/Sanaa', defaultMethodId: 4},
-  // مدن عالمية
-  {id: 'tr-istanbul', countryAr: 'تركيا', countryEn: 'Turkey', cityAr: 'إسطنبول', cityEn: 'Istanbul', lat: 41.0082, lng: 28.9784, timezone: 'Europe/Istanbul', defaultMethodId: 13},
-  {id: 'gb-london', countryAr: 'بريطانيا', countryEn: 'United Kingdom', cityAr: 'لندن', cityEn: 'London', lat: 51.5072, lng: -0.1276, timezone: 'Europe/London', defaultMethodId: 3},
-  {id: 'fr-paris', countryAr: 'فرنسا', countryEn: 'France', cityAr: 'باريس', cityEn: 'Paris', lat: 48.8566, lng: 2.3522, timezone: 'Europe/Paris', defaultMethodId: 3},
-  {id: 'de-berlin', countryAr: 'ألمانيا', countryEn: 'Germany', cityAr: 'برلين', cityEn: 'Berlin', lat: 52.52, lng: 13.405, timezone: 'Europe/Berlin', defaultMethodId: 3},
-  {id: 'us-ny', countryAr: 'الولايات المتحدة', countryEn: 'USA', cityAr: 'نيويورك', cityEn: 'New York', lat: 40.7128, lng: -74.006, timezone: 'America/New_York', defaultMethodId: 2},
-  {id: 'ca-toronto', countryAr: 'كندا', countryEn: 'Canada', cityAr: 'تورونتو', cityEn: 'Toronto', lat: 43.6532, lng: -79.3832, timezone: 'America/Toronto', defaultMethodId: 2},
-  {id: 'my-kl', countryAr: 'ماليزيا', countryEn: 'Malaysia', cityAr: 'كوالالمبور', cityEn: 'Kuala Lumpur', lat: 3.139, lng: 101.6869, timezone: 'Asia/Kuala_Lumpur', defaultMethodId: 3},
-  {id: 'id-jakarta', countryAr: 'إندونيسيا', countryEn: 'Indonesia', cityAr: 'جاكرتا', cityEn: 'Jakarta', lat: -6.2088, lng: 106.8456, timezone: 'Asia/Jakarta', defaultMethodId: 3},
-];
+const COUNTRY_CODE_TO_METHOD_ID: Readonly<Record<string, number>> = {
+  EG: 5,
+  LY: 5,
+  SD: 5,
+  SS: 5,
+  PS: 5,
+  SY: 5,
+  LB: 5,
+  IQ: 3,
+  SA: 4,
+  OM: 4,
+  BH: 4,
+  YE: 4,
+  AE: 16,
+  KW: 9,
+  QA: 10,
+  JO: 23,
+  MA: 21,
+  DZ: 19,
+  TN: 18,
+  TR: 13,
+  FR: 12,
+  RU: 14,
+  US: 2,
+  CA: 2,
+  PK: 1,
+  IN: 1,
+  BD: 1,
+  AF: 1,
+  SG: 11,
+  MY: 17,
+  BN: 17,
+  ID: 20,
+};
 
-export function filterPrayerCities(query: string): PrayerCityOption[] {
-  const q = query
+export function getMethodOptionById(methodId: number): PrayerMethodOption {
+  return PRAYER_CALC_METHODS.find((m) => m.id === methodId) ?? PRAYER_CALC_METHODS[2]; // MWL fallback
+}
+
+export function getMethodOptionByKey(key?: string): PrayerMethodOption | undefined {
+  if (!key) return undefined;
+  return PRAYER_CALC_METHODS.find((m) => m.key === key);
+}
+
+export function getRecommendedMethodForCountryCode(countryCode?: string): PrayerMethodOption {
+  const iso = String(countryCode ?? '').trim().toUpperCase();
+  const id = COUNTRY_CODE_TO_METHOD_ID[iso] ?? 3; // Muslim World League global default
+  return getMethodOptionById(id);
+}
+
+export function getRecommendedMethodForCountry(countryEnOrCode: string): number {
+  const trimmed = countryEnOrCode.trim();
+  if (trimmed.length === 2) {
+    return getRecommendedMethodForCountryCode(trimmed).id;
+  }
+  const c = trimmed.toLowerCase();
+  if (c.includes('egypt')) return 5;
+  if (c.includes('saudi') || c.includes('oman') || c.includes('bahrain') || c.includes('yemen')) return 4;
+  if (c.includes('uae') || c.includes('emirates')) return 16;
+  if (c.includes('kuwait')) return 9;
+  if (c.includes('qatar')) return 10;
+  if (c.includes('jordan')) return 23;
+  if (c.includes('morocco')) return 21;
+  if (c.includes('algeria')) return 19;
+  if (c.includes('tunisia')) return 18;
+  if (c.includes('turkey') || c.includes('türkiye')) return 13;
+  if (c.includes('france')) return 12;
+  if (c.includes('russia')) return 14;
+  if (c.includes('usa') || c.includes('united states') || c.includes('canada')) return 2;
+  if (c.includes('pakistan') || c.includes('india') || c.includes('bangladesh') || c.includes('afghanistan')) return 1;
+  if (c.includes('singapore')) return 11;
+  if (c.includes('malaysia')) return 17;
+  if (c.includes('indonesia')) return 20;
+  return 3;
+}
+
+export function normalizeArabicLocationText(input: string): string {
+  return input
     .toLowerCase()
     .trim()
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
     .replace(/[أإآٱ]/g, 'ا')
     .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي');
+    .replace(/[ىي]/g, 'ي')
+    .replace(/\s+/g, ' ');
+}
+
+function makeCurated(
+  id: string,
+  countryCode: string,
+  countryAr: string,
+  countryEn: string,
+  regionNameAr: string,
+  cityAr: string,
+  cityEn: string,
+  lat: number,
+  lng: number,
+  timezone: string,
+  defaultMethodId: number
+): SavedPrayerLocation {
+  const method = getMethodOptionById(defaultMethodId);
+  return {
+    id,
+    countryCode,
+    countryNameAr: countryAr,
+    regionNameAr,
+    cityNameAr: cityAr,
+    countryAr,
+    countryEn,
+    cityAr,
+    cityEn,
+    lat,
+    lng,
+    timezone,
+    defaultMethodId: method.id,
+    calculationMethod: method.key,
+    source: 'manual',
+    updatedAt: 0,
+  };
+}
+
+/** Fast quick-pick cities kept lean for initial setup (worldwide catalog loads lazily on demand) */
+export const CURATED_PRAYER_CITIES: readonly SavedPrayerLocation[] = [
+  makeCurated('eg-cairo', 'EG', 'مصر', 'Egypt', 'القاهرة', 'القاهرة', 'Cairo', 30.0444, 31.2357, 'Africa/Cairo', 5),
+  makeCurated('eg-alex', 'EG', 'مصر', 'Egypt', 'الإسكندرية', 'الإسكندرية', 'Alexandria', 31.2001, 29.9187, 'Africa/Cairo', 5),
+  makeCurated('eg-giza', 'EG', 'مصر', 'Egypt', 'الجيزة', 'الجيزة', 'Giza', 30.0131, 31.2089, 'Africa/Cairo', 5),
+  makeCurated('eg-kafr-el-sheikh', 'EG', 'مصر', 'Egypt', 'كفر الشيخ', 'كفر الشيخ', 'Kafr El-Sheikh', 31.1117, 30.9399, 'Africa/Cairo', 5),
+  makeCurated('sa-makkah', 'SA', 'السعودية', 'Saudi Arabia', 'مكة المكرمة', 'مكة المكرمة', 'Makkah', 21.3891, 39.8579, 'Asia/Riyadh', 4),
+  makeCurated('sa-madinah', 'SA', 'السعودية', 'Saudi Arabia', 'المدينة المنورة', 'المدينة المنورة', 'Madinah', 24.5247, 39.5692, 'Asia/Riyadh', 4),
+  makeCurated('sa-riyadh', 'SA', 'السعودية', 'Saudi Arabia', 'الرياض', 'الرياض', 'Riyadh', 24.7136, 46.6753, 'Asia/Riyadh', 4),
+  makeCurated('sa-jeddah', 'SA', 'السعودية', 'Saudi Arabia', 'مكة المكرمة', 'جدة', 'Jeddah', 21.4858, 39.1925, 'Asia/Riyadh', 4),
+  makeCurated('ae-dubai', 'AE', 'الإمارات', 'UAE', 'دبي', 'دبي', 'Dubai', 25.2048, 55.2708, 'Asia/Dubai', 16),
+  makeCurated('ae-abudhabi', 'AE', 'الإمارات', 'UAE', 'أبوظبي', 'أبوظبي', 'Abu Dhabi', 24.4539, 54.3773, 'Asia/Dubai', 16),
+  makeCurated('kw-kuwait', 'KW', 'الكويت', 'Kuwait', 'العاصمة', 'مدينة الكويت', 'Kuwait City', 29.3759, 47.9774, 'Asia/Kuwait', 9),
+  makeCurated('qa-doha', 'QA', 'قطر', 'Qatar', 'الدوحة', 'الدوحة', 'Doha', 25.2854, 51.531, 'Asia/Qatar', 10),
+  makeCurated('jo-amman', 'JO', 'الأردن', 'Jordan', 'العاصمة', 'عمّان', 'Amman', 31.9454, 35.9284, 'Asia/Amman', 23),
+  makeCurated('ps-jerusalem', 'PS', 'فلسطين', 'Palestine', 'القدس', 'القدس', 'Jerusalem', 31.7683, 35.2137, 'Asia/Jerusalem', 5),
+  makeCurated('gb-london', 'GB', 'المملكة المتحدة', 'United Kingdom', 'لندن الكبرى', 'لندن', 'London', 51.5072, -0.1276, 'Europe/London', 3),
+  makeCurated('us-ny', 'US', 'الولايات المتحدة', 'United States', 'نيويورك', 'نيويورك', 'New York', 40.7128, -74.006, 'America/New_York', 2),
+  makeCurated('tr-istanbul', 'TR', 'تركيا', 'Turkey', 'إسطنبول', 'إسطنبول', 'Istanbul', 41.0082, 28.9784, 'Europe/Istanbul', 13),
+  makeCurated('jp-tokyo', 'JP', 'اليابان', 'Japan', 'طوكيو', 'طوكيو', 'Tokyo', 35.6762, 139.6503, 'Asia/Tokyo', 3),
+];
+
+export function filterPrayerCities(query: string): SavedPrayerLocation[] {
+  const q = normalizeArabicLocationText(query);
   if (!q) return [...CURATED_PRAYER_CITIES];
   return CURATED_PRAYER_CITIES.filter((c) => {
-    const ar = `${c.cityAr} ${c.countryAr}`
-      .replace(/[أإآٱ]/g, 'ا')
-      .replace(/ة/g, 'ه')
-      .replace(/ى/g, 'ي');
+    const ar = normalizeArabicLocationText(`${c.cityNameAr} ${c.regionNameAr} ${c.countryNameAr}`);
     return (
       ar.includes(q) ||
       c.cityEn.toLowerCase().includes(q) ||
       c.countryEn.toLowerCase().includes(q)
     );
   });
-}
-
-export function getRecommendedMethodForCountry(countryEn: string): number {
-  const c = countryEn.toLowerCase();
-  if (c.includes('egypt')) return 5;
-  if (c.includes('saudi') || c.includes('oman') || c.includes('bahrain') || c.includes('yemen')) return 4;
-  if (c.includes('uae') || c.includes('emirates')) return 16;
-  if (c.includes('kuwait')) return 9;
-  if (c.includes('qatar')) return 10;
-  if (c.includes('turkey')) return 13;
-  if (c.includes('usa') || c.includes('united states') || c.includes('canada')) return 2;
-  return 3;
 }

@@ -67,6 +67,8 @@ export type AppView =
   | 'reader'
   | 'index'
   | 'adhkar'
+  | 'ruqyah'
+  | 'display'
   | 'prayer'
   | 'downloads'
   | 'more'

@@ -114,6 +114,18 @@ export function resolveRouteMeta(input: DocumentMetaInput): {
         'أذكار الصباح والمساء والنوم والاستيقاظ وما بعد الصلاة ورمضان والسفر والاستخارة ودعاء ختم القرآن مع عداد تسبيح تفاعلي يعمل دون اتصال.';
       canonicalPath = '/adhkar';
       break;
+    case 'ruqyah':
+      title = `الرقية الشرعية وآيات السكينة | ${SITE_NAME_AR}`;
+      description =
+        'الرقية الشرعية من القرآن الكريم والسنة الصحيحة، وآيات السكينة والطمأنينة وجبر الخاطر، وآداب الرقية بأسلوب هادئ يعمل دون اتصال.';
+      canonicalPath = '/ruqyah';
+      break;
+    case 'display':
+      title = `وضع الشاشة الثابتة — للبيت والمسجد | ${SITE_NAME_AR}`;
+      description =
+        'شاشة هادئة دائمة العرض للساعة والتاريخ الهجري ومواقيت الصلاة وعدّاد الإقامة والآيات المفسّرة وأذكار المسجد دون اتصال أو إعلانات.';
+      canonicalPath = '/display';
+      break;
     case 'prayer':
       title = `مواقيت الصلاة ومتابعة الفرائض | ${SITE_NAME_AR}`;
       description =

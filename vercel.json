@@ -108,7 +108,7 @@
       "destination": "/api/og?path=/read/:surah"
     },
     {
-      "source": "/:section(sadaqah|adhkar|hifz|prayer|share)",
+      "source": "/:section(sadaqah|adhkar|ruqyah|hifz|prayer|share|display)",
       "has": [
         {
           "type": "header",

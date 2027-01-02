@@ -130,6 +130,8 @@ export function parseRoute(pathname: string, search = ''): ParsedRoute {
     };
   }
   if (cleanPath === '/adhkar') return {view: 'adhkar'};
+  if (cleanPath === '/ruqyah') return {view: 'ruqyah'};
+  if (cleanPath === '/display') return {view: 'display'};
   if (cleanPath === '/prayer') return {view: 'prayer'};
   if (cleanPath === '/downloads') return {view: 'downloads'};
   if (cleanPath === '/more') return {view: 'more'};
@@ -252,6 +254,10 @@ export function buildRoutePath(route: ParsedRoute): string {
     }
     case 'adhkar':
       return route.adhkarCategoryId ? `/adhkar/${route.adhkarCategoryId}` : '/adhkar';
+    case 'ruqyah':
+      return '/ruqyah';
+    case 'display':
+      return '/display';
     case 'prayer':
       return '/prayer';
     case 'downloads':
@@ -361,6 +367,10 @@ export function getViewTitleAr(view: AppView, settingsSection?: SettingsSectionI
       return 'الفهرس';
     case 'adhkar':
       return 'الأذكار والأدعية';
+    case 'ruqyah':
+      return 'الرقية الشرعية وآيات السكينة';
+    case 'display':
+      return 'وضع الشاشة الثابتة';
     case 'prayer':
       return 'مواقيت الصلاة والمتابعة';
     case 'downloads':

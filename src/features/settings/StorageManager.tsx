@@ -18,6 +18,7 @@ import {
   clampNotificationSoundVolume,
   normalizeNotificationSoundPreset,
 } from '../../services/notificationSound';
+import {loadPrayerSettings, savePrayerSettings} from '../../services/prayerService';
 
 interface StorageManagerProps {
   useArabicIndic: boolean;
@@ -120,6 +121,7 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
     ]);
 
     const notifPrefs = loadPrayerNotificationSettings();
+    const prayerSettings = loadPrayerSettings();
     const payload: MidadBackupPayload = {
       app: 'midad',
       schemaVersion: MIDAD_BACKUP_SCHEMA_VERSION,
@@ -134,6 +136,7 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
         adhkarProgress,
         dailyWird: dailyWird ?? null,
         prayerLog,
+        prayerSettings,
         notificationSoundPreset: notifPrefs.notificationSoundPreset,
         notificationSoundVolume: notifPrefs.notificationSoundVolume,
       },
@@ -215,6 +218,10 @@ export const StorageManager: React.FC<StorageManagerProps> = ({
         }
       }
     );
+
+    if (data.prayerSettings && typeof data.prayerSettings === 'object') {
+      savePrayerSettings(data.prayerSettings);
+    }
 
     if (data.notificationSoundPreset !== undefined || data.notificationSoundVolume !== undefined) {
       const currentNotif = loadPrayerNotificationSettings();

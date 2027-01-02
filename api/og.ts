@@ -224,6 +224,30 @@ export async function resolveOgForPath(rawPath: string, origin: string): Promise
       imageHeight: 630,
     };
   }
+  if (path === '/ruqyah') {
+    return {
+      title: 'الرقية الشرعية وآيات السكينة | مِداد',
+      description:
+        'الرقية الشرعية من القرآن الكريم والسنة الصحيحة، وآيات السكينة والطمأنينة وجبر الخاطر، وآداب الرقية بهدوء ودون اتصال.',
+      canonicalUrl: `${origin}/ruqyah`,
+      imageUrl: defaultImg,
+      imageAlt: 'الرقية الشرعية وآيات السكينة — مِداد',
+      imageWidth: 1200,
+      imageHeight: 630,
+    };
+  }
+  if (path === '/display') {
+    return {
+      title: 'وضع الشاشة الثابتة — للبيت والمسجد | مِداد',
+      description:
+        'شاشة هادئة دائمة العرض للساعة والتاريخ الهجري ومواقيت الصلاة وعدّاد الإقامة والآيات المفسّرة دون اتصال أو إعلانات.',
+      canonicalUrl: `${origin}/display`,
+      imageUrl: defaultImg,
+      imageAlt: 'وضع الشاشة الثابتة — مِداد',
+      imageWidth: 1200,
+      imageHeight: 630,
+    };
+  }
   if (path === '/hifz') {
     return {
       title: 'مختبر الحفظ والتسميع | مِداد',

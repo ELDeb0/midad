@@ -11,6 +11,7 @@ import {
   Image,
   List,
   MessageSquare,
+  Monitor,
   PenLine,
   Repeat,
   ShieldCheck,
@@ -72,6 +73,20 @@ const GROUPS: readonly {
         description: 'كل خواطرك المرتبطة بالآيات والوسوم محفوظة محلياً.',
         Icon: PenLine,
         route: {view: 'notes'},
+      },
+      {
+        id: 'ruqyah',
+        title: 'الرقية الشرعية وآيات السكينة',
+        description: 'الرقية المأثورة من القرآن والسنة وآيات السكينة وآداب الرقية بهدوء.',
+        Icon: ShieldCheck,
+        route: {view: 'ruqyah'},
+      },
+      {
+        id: 'display',
+        title: 'وضع الشاشة الثابتة — للبيت والمسجد',
+        description: 'شاشة هادئة دائمة العرض للساعة والمواقيت وعدّاد الإقامة والآيات المفسّرة دون اتصال.',
+        Icon: Monitor,
+        route: {view: 'display'},
       },
       {
         id: 'sadaqah',

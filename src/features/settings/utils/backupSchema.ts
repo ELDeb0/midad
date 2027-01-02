@@ -7,6 +7,7 @@ import type {
   KhatmaPlanRecord,
   NoteRecord,
   PrayerLogRecord,
+  PrayerSettings,
   SilkRibbonDefinition,
 } from '../../../types';
 
@@ -26,6 +27,7 @@ export interface MidadBackupPayload {
     adhkarProgress?: AdhkarProgressRecord[];
     dailyWird?: DailyWirdRecord | null;
     prayerLog?: PrayerLogRecord[];
+    prayerSettings?: PrayerSettings | null;
     notificationSoundPreset?: 'soft_chime' | 'gentle_pair' | 'silent';
     notificationSoundVolume?: number;
   };

@@ -7,19 +7,17 @@ import {
   LocateFixed,
   MapPin,
   RefreshCw,
-  Search,
   SlidersHorizontal,
-  X,
 } from 'lucide-react';
 import {
   CURATED_PRAYER_CITIES,
   PRAYER_CALC_METHODS,
-  filterPrayerCities,
 } from '../../data/prayerCities';
 import {
   ALL_PRAYER_ROWS,
   FARD_PRAYERS,
   PRAYER_LABELS_AR,
+  PRAYER_SETTINGS_UPDATED_EVENT,
   SUNNAH_LABELS_AR,
   adjustHijriDay,
   applyMinuteOffsets,
@@ -34,19 +32,25 @@ import {
   setFardPrayerStatus,
   toggleSunnahPrayer,
 } from '../../services/prayerService';
-import {getLocalDateKey} from '../../services/adhkarProgressService';
+import {
+  MidadGeolocationError,
+  requestCurrentPositionTwoStage,
+  resolveGpsCoordinatesToLocation,
+  resolveLocationInTimezoneNow,
+} from '../../services/prayerLocationService';
 import {loadPrayerNotificationSettings} from '../../services/prayerNotifications';
 import {computeWorshipCues, getArabicWeekdayName} from '../../services/worshipCues';
 import {SharedPostPrayerTasbih} from '../adhkar/components/SharedPostPrayerTasbih';
+import {LocationPickerSheet} from './components/LocationPickerSheet';
 import {PrayerNotificationsSheet} from './components/PrayerNotificationsSheet';
 import type {
   FardPrayerName,
-  PrayerCityOption,
   PrayerDaySchedule,
   PrayerLogRecord,
   PrayerName,
   PrayerSettings,
   PrayerStatus,
+  SavedPrayerLocation,
   SunnahPrayerName,
 } from '../../types';
 import {toArabicIndicDigits} from '../../utils/bidi';
@@ -92,7 +96,6 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
   const [dataSource, setDataSource] = useState<'network' | 'cache' | 'offline-empty' | 'idle'>('idle');
   const [loading, setLoading] = useState(false);
   const [cityPickerOpen, setCityPickerOpen] = useState(false);
-  const [cityQuery, setCityQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notifSheetOpen, setNotifSheetOpen] = useState(false);
   const [notifEnabled, setNotifEnabled] = useState<boolean>(
@@ -102,17 +105,25 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
   const [geoLoading, setGeoLoading] = useState(false);
   const [todayLog, setTodayLog] = useState<PrayerLogRecord | null>(null);
   const [weekLogs, setWeekLogs] = useState<PrayerLogRecord[]>([]);
-  const [nowMinutes, setNowMinutes] = useState<number>(() => {
-    const d = new Date();
-    return d.getHours() * 60 + d.getMinutes();
-  });
+  const [nowDate, setNowDate] = useState<Date>(() => new Date());
 
   useEffect(() => {
     const id = window.setInterval(() => {
-      const d = new Date();
-      setNowMinutes(d.getHours() * 60 + d.getMinutes());
+      setNowDate(new Date());
     }, 30_000);
     return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const syncExternal = () => {
+      setSettings(loadPrayerSettings());
+    };
+    window.addEventListener(PRAYER_SETTINGS_UPDATED_EVENT, syncExternal);
+    window.addEventListener('storage', syncExternal);
+    return () => {
+      window.removeEventListener(PRAYER_SETTINGS_UPDATED_EVENT, syncExternal);
+      window.removeEventListener('storage', syncExternal);
+    };
   }, []);
 
   const persistSettings = useCallback(
@@ -124,14 +135,26 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
     [onSettingsUpdated]
   );
 
+  const tzSnapshot = useMemo(
+    () => resolveLocationInTimezoneNow(settings.location?.timezone, nowDate),
+    [nowDate, settings.location?.timezone]
+  );
+  const todayKey = tzSnapshot.dateKey;
+  const nowMinutes = tzSnapshot.nowMinutes;
+
   const loadSchedule = useCallback(
-    async (loc: PrayerCityOption, methodId: number, asrSchool: 0 | 1, force = false) => {
+    async (
+      loc: SavedPrayerLocation,
+      methodId: number,
+      asrSchool: 0 | 1,
+      force = false
+    ) => {
       setLoading(true);
-      const now = new Date();
+      const targetNow = resolveLocationInTimezoneNow(loc.timezone, new Date());
       const {record, source} = await getOrFetchPrayerMonth(
         loc,
-        now.getFullYear(),
-        now.getMonth() + 1,
+        targetNow.year,
+        targetNow.month,
         methodId,
         asrSchool,
         force
@@ -147,10 +170,13 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
   );
 
   const loadLogs = useCallback(async () => {
-    const [today, week] = await Promise.all([getPrayerLog(), getLast7DaysLogs()]);
+    const [today, week] = await Promise.all([
+      getPrayerLog(todayKey),
+      getLast7DaysLogs(),
+    ]);
     setTodayLog(today);
     setWeekLogs(week);
-  }, []);
+  }, [todayKey]);
 
   useEffect(() => {
     void loadLogs();
@@ -161,7 +187,6 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
     void loadSchedule(settings.location, settings.methodId, settings.asrSchool);
   }, [loadSchedule, settings.asrSchool, settings.location, settings.methodId]);
 
-  const todayKey = getLocalDateKey();
   const todaySchedule = useMemo(
     () => monthDays.find((d) => d.dateKey === todayKey) ?? monthDays[0] ?? null,
     [monthDays, todayKey]
@@ -192,51 +217,48 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
     });
   }, [activeWindow?.currentPrayer, adjustedHijri, todaySchedule]);
 
-  const filteredCities = useMemo(() => filterPrayerCities(cityQuery), [cityQuery]);
-
-  const handleSelectCity = (city: PrayerCityOption) => {
+  const handleSelectCity = (city: SavedPrayerLocation) => {
     persistSettings({
       ...settings,
       location: city,
       methodId: city.defaultMethodId,
+      calculationMethod: city.calculationMethod,
     });
     setCityPickerOpen(false);
-    setCityQuery('');
-    onToast?.(`تم اختيار مدينة ${city.cityAr}`);
+    onToast?.(`تم اختيار ${city.cityNameAr}، ${city.countryNameAr}`);
   };
 
-  const handleOptInGeolocation = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      onToast?.('تحديد الموقع غير مدعوم في هذا المتصفح');
-      return;
-    }
+  const handleOptInGeolocation = async () => {
     setGeoLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(4));
-        const lng = Number(pos.coords.longitude.toFixed(4));
-        const customLoc: PrayerCityOption = {
-          id: `geo-${lat}-${lng}`,
-          countryAr: 'موقعي الحالي',
-          countryEn: 'Current Location',
-          cityAr: 'إحداثيات محدّدة',
-          cityEn: `${lat}, ${lng}`,
-          lat,
-          lng,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-          defaultMethodId: settings.methodId || 3,
-        };
-        persistSettings({...settings, location: customLoc});
-        setGeoLoading(false);
-        setCityPickerOpen(false);
-        onToast?.('تم تحديد موقعك وجلب مواقيت الشهر');
-      },
-      () => {
-        setGeoLoading(false);
-        onToast?.('تعذّر تحديد الموقع — يمكنك اختيار مدينتك يدوياً');
-      },
-      {enableHighAccuracy: false, timeout: 10_000}
-    );
+    try {
+      const pos = await requestCurrentPositionTwoStage(false);
+      const {getAllBundledLocations} = await import('../../data/worldCountries');
+      const {location, reverseGeocoded} = await resolveGpsCoordinatesToLocation(
+        pos.lat,
+        pos.lng,
+        getAllBundledLocations()
+      );
+      persistSettings({
+        ...settings,
+        location,
+        methodId: location.defaultMethodId,
+        calculationMethod: location.calculationMethod,
+      });
+      setCityPickerOpen(false);
+      onToast?.(
+        reverseGeocoded
+          ? `تم تحديد موقعك: ${location.cityNameAr}، ${location.countryNameAr}`
+          : 'تم تحديد موقعك وجلب مواقيت الشهر'
+      );
+    } catch (err) {
+      if (err instanceof MidadGeolocationError) {
+        onToast?.(err.messageAr);
+      } else {
+        onToast?.('تعذّر تحديد الموقع — يمكنك اختيار دولتك ومدينتك يدوياً');
+      }
+    } finally {
+      setGeoLoading(false);
+    }
   };
 
   const handleToggleFard = async (prayer: FardPrayerName, dateKey: string = todayKey) => {
@@ -271,82 +293,6 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
     return {totalOnTime, totalDone, totalRecorded: totalOnTime + totalDone};
   }, [weekLogs]);
 
-  // ---- City Picker Modal ----
-  const renderCityPicker = () => (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="اختيار المدينة لمواقيت الصلاة"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
-    >
-      <div className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-hairline bg-sheet sm:rounded-3xl">
-        <div className="flex items-center justify-between border-b border-hairline px-5 py-4">
-          <h2 className="text-[16px] font-medium text-ink">اختيار المدينة</h2>
-          <button
-            type="button"
-            onClick={() => setCityPickerOpen(false)}
-            aria-label="إغلاق"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-hairline text-ink-secondary hover:text-ink"
-          >
-            <X className="h-4 w-4" strokeWidth={1.5} />
-          </button>
-        </div>
-
-        <div className="space-y-3 border-b border-hairline p-4">
-          <div className="relative">
-            <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" strokeWidth={1.45} />
-            <input
-              type="search"
-              value={cityQuery}
-              onChange={(e) => setCityQuery(e.target.value)}
-              placeholder="ابحث بالمدينة أو الدولة..."
-              className="min-h-[48px] w-full rounded-full border border-hairline bg-canvas pl-4 pr-10 text-[14px] text-ink placeholder:text-ink-muted focus:border-[var(--midad-accent)] focus:outline-none"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={handleOptInGeolocation}
-            disabled={geoLoading}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border border-[var(--midad-accent)]/50 bg-accent-soft px-4 text-[13px] font-medium text-accent transition-opacity disabled:opacity-60"
-          >
-            <LocateFixed className="h-4 w-4" strokeWidth={1.5} />
-            <span>{geoLoading ? 'جاري تحديد الموقع...' : 'تحديد موقعي تلقائياً (اختياري)'}</span>
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-2">
-          {filteredCities.length === 0 ? (
-            <p className="py-10 text-center text-[13px] text-ink-muted">لا توجد مدينة مطابقة.</p>
-          ) : (
-            <div className="space-y-1">
-              {filteredCities.map((city) => {
-                const selected = settings.location?.id === city.id;
-                return (
-                  <button
-                    key={city.id}
-                    type="button"
-                    onClick={() => handleSelectCity(city)}
-                    className={`flex min-h-[52px] w-full items-center justify-between rounded-xl px-4 text-right transition-colors ${
-                      selected ? 'bg-accent-soft text-accent' : 'text-ink hover:bg-[var(--midad-hover)]'
-                    }`}
-                  >
-                    <div>
-                      <span className="text-[14px] font-medium">{city.cityAr}</span>
-                      <span className="mx-2 text-[12px] text-ink-muted">•</span>
-                      <span className="text-[12px] text-ink-secondary">{city.countryAr}</span>
-                    </div>
-                    {selected && <Check className="h-4 w-4 text-accent" strokeWidth={1.7} />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-
   // ---- First-time City Setup Prompt (Zero silent GPS!) ----
   if (!settings.location) {
     return (
@@ -357,7 +303,7 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
           </div>
           <h1 className="font-editorial text-[28px] font-medium text-ink">مواقيت الصلاة ومتابعة اليوم</h1>
           <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-ink-muted">
-            اختر مدينتك يدوياً أو اسمح بتحديد موقعك مرة واحدة لجلب مواقيت الشهر وحفظها على جهازك للعمل دون اتصال. لا نطلب موقعك تلقائياً.
+            اختر دولتك ومدينتك في أي مكان بالعالم أو اسمح بتحديد موقعك مرة واحدة لجلب مواقيت الشهر وحفظها على جهازك للعمل دون اتصال.
           </p>
         </header>
 
@@ -365,7 +311,7 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
           <button
             type="button"
             onClick={() => setCityPickerOpen(true)}
-            className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-full bg-[var(--midad-accent)] px-6 text-[14px] font-medium text-[var(--midad-on-accent)]"
+            className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-full bg-[var(--midad-accent)] px-6 text-[14px] font-medium text-[var(--midad-on-accent)] cursor-pointer"
           >
             <MapPin className="h-4 w-4" strokeWidth={1.6} />
             <span>اختر الدولة والمدينة</span>
@@ -373,9 +319,9 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
 
           <button
             type="button"
-            onClick={handleOptInGeolocation}
+            onClick={() => void handleOptInGeolocation()}
             disabled={geoLoading}
-            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border border-hairline bg-sheet px-6 text-[13px] text-ink-secondary hover:border-hairline-strong hover:text-ink"
+            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border border-hairline bg-sheet px-6 text-[13px] text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
           >
             <LocateFixed className="h-4 w-4 text-accent" strokeWidth={1.5} />
             <span>{geoLoading ? 'جاري تحديد الموقع...' : 'تحديد موقعي تلقائياً'}</span>
@@ -385,23 +331,38 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
         <div className="mt-8">
           <p className="mb-3 text-[12px] text-ink-muted">مدن سريعة</p>
           <div className="flex flex-wrap gap-2">
-            {CURATED_PRAYER_CITIES.slice(0, 8).map((c) => (
+            {CURATED_PRAYER_CITIES.slice(0, 10).map((c) => (
               <button
                 key={c.id}
                 type="button"
                 onClick={() => handleSelectCity(c)}
-                className="inline-flex min-h-[44px] items-center rounded-full border border-hairline bg-sheet px-4 text-[13px] text-ink hover:border-[var(--midad-accent)]"
+                className="inline-flex min-h-[48px] items-center rounded-full border border-hairline bg-sheet px-4 text-[13px] text-ink hover:border-[var(--midad-accent)] cursor-pointer"
               >
-                {c.cityAr}
+                {c.cityNameAr}
               </button>
             ))}
           </div>
         </div>
 
-        {cityPickerOpen && renderCityPicker()}
+        <LocationPickerSheet
+          open={cityPickerOpen}
+          settings={settings}
+          onSaveLocation={handleSelectCity}
+          onClose={() => setCityPickerOpen(false)}
+          onToast={onToast}
+        />
       </div>
     );
   }
+
+  const locationContextLabel = [
+    settings.location.regionNameAr !== settings.location.cityNameAr
+      ? settings.location.regionNameAr
+      : '',
+    settings.location.countryNameAr,
+  ]
+    .filter(Boolean)
+    .join('، ');
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-28 pt-5 sm:px-6">
@@ -411,10 +372,15 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
           <button
             type="button"
             onClick={() => setCityPickerOpen(true)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 text-[14px] font-medium text-ink hover:text-accent"
+            className="inline-flex min-h-[48px] items-center gap-1.5 text-[14px] font-medium text-ink hover:text-accent cursor-pointer"
           >
             <MapPin className="h-4 w-4 text-accent" strokeWidth={1.5} />
-            <span>{settings.location.cityAr}</span>
+            <span>{settings.location.cityNameAr}</span>
+            {locationContextLabel && (
+              <span className="text-[12px] font-normal text-ink-muted">
+                ({locationContextLabel})
+              </span>
+            )}
             <ChevronDown className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.45} />
           </button>
           {todaySchedule && adjustedHijri && (
@@ -423,6 +389,12 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
               {adjustedHijri.monthAr} {toArabicIndicDigits(adjustedHijri.year)}
               {' • '}
               {todaySchedule.gregorianLabelAr}
+              {' • '}
+              <span className="bidi-ltr font-mono-tabular">
+                {formatHHMMArabic12(
+                  `${String(tzSnapshot.hours).padStart(2, '0')}:${String(tzSnapshot.minutes).padStart(2, '0')}`
+                )}
+              </span>
             </p>
           )}
         </div>
@@ -432,7 +404,7 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
             type="button"
             onClick={handleOpenNotifications}
             aria-label="تنبيهات الصلاة"
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-[12px] transition-colors cursor-pointer ${
+            className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-full border px-3.5 text-[12px] transition-colors cursor-pointer ${
               notifEnabled
                 ? 'border-[var(--midad-accent)]/60 bg-accent-soft text-accent'
                 : 'border-hairline bg-sheet text-ink-secondary hover:border-hairline-strong hover:text-ink'
@@ -448,7 +420,7 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
               void loadSchedule(settings.location!, settings.methodId, settings.asrSchool, true)
             }
             aria-label="تحديث جدول الشهر"
-            className="flex h-[44px] w-[44px] items-center justify-center rounded-full border border-hairline bg-sheet text-ink-secondary hover:border-hairline-strong hover:text-ink"
+            className="flex h-[48px] w-[48px] items-center justify-center rounded-full border border-hairline bg-sheet text-ink-secondary hover:border-hairline-strong hover:text-ink"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin text-accent' : ''}`} strokeWidth={1.45} />
           </button>
@@ -457,7 +429,7 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
             type="button"
             onClick={() => setSettingsOpen((o) => !o)}
             aria-expanded={settingsOpen}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-hairline bg-sheet px-3.5 text-[12px] text-ink-secondary hover:border-hairline-strong hover:text-ink"
+            className="inline-flex min-h-[48px] items-center gap-1.5 rounded-full border border-hairline bg-sheet px-3.5 text-[12px] text-ink-secondary hover:border-hairline-strong hover:text-ink"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.45} />
             <span>الحساب</span>
@@ -837,11 +809,17 @@ export const PrayerPage: React.FC<PrayerPageProps> = ({
         </section>
       )}
 
-      {cityPickerOpen && renderCityPicker()}
+      <LocationPickerSheet
+        open={cityPickerOpen}
+        settings={settings}
+        onSaveLocation={handleSelectCity}
+        onClose={() => setCityPickerOpen(false)}
+        onToast={onToast}
+      />
       {notifSheetOpen && (
         <PrayerNotificationsSheet
           monthDays={monthDays}
-          cityAr={settings.location.cityAr}
+          cityAr={settings.location.cityNameAr}
           citySlug={settings.location.id}
           minuteOffsets={settings.minuteOffsets}
           onClose={() => setNotifSheetOpen(false)}

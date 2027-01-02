@@ -49,6 +49,8 @@ describe('midadRouter', () => {
     assert.deepEqual(parseRoute('/adhkar'), {view: 'adhkar'});
     assert.deepEqual(parseRoute('/adhkar/morning'), {view: 'adhkar', adhkarCategoryId: 'morning'});
     assert.deepEqual(parseRoute('/adhkar/after-prayer'), {view: 'adhkar', adhkarCategoryId: 'post-prayer'});
+    assert.deepEqual(parseRoute('/ruqyah'), {view: 'ruqyah'});
+    assert.deepEqual(parseRoute('/display'), {view: 'display'});
     assert.deepEqual(parseRoute('/prayer'), {view: 'prayer'});
     assert.deepEqual(parseRoute('/downloads'), {view: 'downloads'});
     assert.deepEqual(parseRoute('/account'), {view: 'account'});
@@ -107,6 +109,8 @@ describe('midadRouter', () => {
     assert.equal(buildRoutePath({view: 'reader', surah: 18, ayah: 10}), '/read/18/10');
     assert.equal(buildRoutePath({view: 'adhkar'}), '/adhkar');
     assert.equal(buildRoutePath({view: 'adhkar', adhkarCategoryId: 'evening'}), '/adhkar/evening');
+    assert.equal(buildRoutePath({view: 'ruqyah'}), '/ruqyah');
+    assert.equal(buildRoutePath({view: 'display'}), '/display');
     assert.equal(buildRoutePath({view: 'prayer'}), '/prayer');
     assert.equal(buildRoutePath({view: 'downloads'}), '/downloads');
     assert.equal(buildRoutePath({view: 'account'}), '/account');
@@ -160,6 +164,8 @@ describe('midadRouter', () => {
     assert.equal(getTopLevelNavDestination('adhkar'), 'adhkar');
     assert.equal(getTopLevelNavDestination('prayer'), 'prayer');
     assert.equal(getTopLevelNavDestination('more'), 'more');
+    assert.equal(getTopLevelNavDestination('ruqyah'), 'more');
+    assert.equal(getTopLevelNavDestination('display'), 'more');
     assert.equal(getTopLevelNavDestination('index'), 'more');
     assert.equal(getTopLevelNavDestination('downloads'), 'more');
     assert.equal(getTopLevelNavDestination('khatma'), 'more');
@@ -175,6 +181,8 @@ describe('midadRouter', () => {
 
   it('returns clear Arabic titles for every route and settings section', () => {
     assert.equal(getViewTitleAr('adhkar'), 'الأذكار والأدعية');
+    assert.equal(getViewTitleAr('ruqyah'), 'الرقية الشرعية وآيات السكينة');
+    assert.equal(getViewTitleAr('display'), 'وضع الشاشة الثابتة');
     assert.equal(getViewTitleAr('prayer'), 'مواقيت الصلاة والمتابعة');
     assert.equal(getViewTitleAr('downloads'), 'مركز التحميلات والأوفلاين');
     assert.equal(getViewTitleAr('khatma'), 'الختمة المرنة');
